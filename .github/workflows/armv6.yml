@@ -50,7 +50,7 @@ jobs:
           CFLAGS_arm_unknown_linux_musleabihf: -march=armv6 -marm -mfpu=vfp -mfloat-abi=hard
           CC_arm_unknown_linux_musleabihf: arm-linux-gnueabihf-gcc
           CARGO_PROFILE_RELEASE_OPT_LEVEL: s
-          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_STRIP: none   # keep the $a/$d symbols so the check below can tell code from data
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
         run: cargo build --locked --release --target arm-unknown-linux-musleabihf -p deckcraft-cli
 
@@ -60,9 +60,11 @@ jobs:
           file "$bin"
           arm-linux-gnueabihf-readelf -A "$bin" | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_THUMB_ISA_use'
           # Instructions that do not exist on ARMv6 (movw/movt, bit-field and divide instructions).
+          # With the mapping symbols kept, objdump prints constant tables as `.word`, not as code.
           n=$(arm-linux-gnueabihf-objdump -d "$bin" | grep -cE '\b(movw|movt|ubfx|sbfx|bfi|bfc|cbz|cbnz|udiv|sdiv)\b' || true)
           echo "ARMv7-only instructions: $n"
           [ "$n" = 0 ]
+          arm-linux-gnueabihf-strip --strip-all "$bin"
           # Run it on an emulated ARM1176: an ARMv7 instruction would fail here.
           qemu-arm-static -cpu arm1176 "$bin" --version
           qemu-arm-static -cpu arm1176 "$bin" commands | head -n 3
