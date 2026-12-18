@@ -1,0 +1,95 @@
+# ARMv6 builds for the Raspberry Pi 1 (BCM2835), and the release that publishes them.
+#
+# Run it from the Actions tab. Leave `version` empty to only build and check; give a version such
+# as v0.1.0 to also create that tag and a GitHub Release with the binaries attached.
+#
+# The CLI is built with a cross compiler and checked three ways before anything is published: no
+# ARMv7-only instruction in the binary, ARMv6 in its ELF attributes, and a run under an emulated
+# ARM1176 (the Pi 1 core). There is no GUI build yet: DeckCraft's window needs a non-wgpu renderer.
+name: ARMv6
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tag to create and publish, for example v0.1.0 (empty: build only)'
+        required: false
+        type: string
+
+permissions:
+  contents: write   # `gh release create`, used only when a version is given
+
+concurrency:
+  group: armv6-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross binutils-arm-linux-gnueabihf qemu-user-static
+          rustup toolchain install stable --profile minimal --target arm-unknown-linux-musleabihf
+          rustup default stable
+
+      - name: Build deckcraft-cli for ARMv6
+        env:
+          # The Debian cross gcc defaults to ARMv7; force the Pi 1 core (ARM1176JZF-S, VFPv2, ARM mode)
+          # for Rust code, C dependencies and the link step.
+          CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS: >-
+            -C target-cpu=arm1176jzf-s -C target-feature=+crt-static -C link-self-contained=yes
+            -C link-arg=-march=armv6 -C link-arg=-marm -C link-arg=-mfpu=vfp -C link-arg=-mfloat-abi=hard
+          CFLAGS_arm_unknown_linux_musleabihf: -march=armv6 -marm -mfpu=vfp -mfloat-abi=hard
+          CC_arm_unknown_linux_musleabihf: arm-linux-gnueabihf-gcc
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+        run: cargo build --locked --release --target arm-unknown-linux-musleabihf -p deckcraft-cli
+
+      - name: Check that the binary is ARMv6
+        run: |
+          bin=target/arm-unknown-linux-musleabihf/release/deckcraft-cli
+          file "$bin"
+          arm-linux-gnueabihf-readelf -A "$bin" | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_THUMB_ISA_use'
+          # Instructions that do not exist on ARMv6 (movw/movt, bit-field and divide instructions).
+          n=$(arm-linux-gnueabihf-objdump -d "$bin" | grep -cE '\b(movw|movt|ubfx|sbfx|bfi|bfc|cbz|cbnz|udiv|sdiv)\b' || true)
+          echo "ARMv7-only instructions: $n"
+          [ "$n" = 0 ]
+          # Run it on an emulated ARM1176: an ARMv7 instruction would fail here.
+          qemu-arm-static -cpu arm1176 "$bin" --version
+          qemu-arm-static -cpu arm1176 "$bin" commands | head -n 3
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/arm-unknown-linux-musleabihf/release/deckcraft-cli dist/deckcraft-cli-armv6-musl
+          (cd dist && sha256sum deckcraft-cli-armv6-musl > SHA256SUMS-cli && ls -l)
+
+      - name: Create the tag and the release
+        if: ${{ inputs.version != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+            || { echo "version must look like v1.2.3 (got '$VERSION')" >&2; exit 1; }
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release for $VERSION already exists" >&2; exit 1
+          fi
+          cat > notes.md <<EOT
+          Binary for ARMv6 (Raspberry Pi 1/Zero), built from ${GITHUB_SHA}.
+
+          - deckcraft-cli-armv6-musl: static, runs on any ARMv6 Linux. Checked for ARMv7-only instructions and run on an emulated ARM1176. Not yet tested on real hardware.
+          The desktop window is not built yet (it needs a non-wgpu renderer).
+          EOT
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DeckCraft Lite $VERSION (ARMv6)" --notes-file notes.md --prerelease \
+            dist/deckcraft-cli-armv6-musl dist/SHA256SUMS-cli
