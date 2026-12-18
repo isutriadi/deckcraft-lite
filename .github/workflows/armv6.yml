@@ -62,6 +62,7 @@ jobs:
           file "$bin"
           arm-linux-gnueabihf-readelf -A "$bin" | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_THUMB_ISA_use'
           # Instructions that do not exist on ARMv6 (movw/movt, bit-field and divide instructions).
+          arm-linux-gnueabihf-objdump -d "$bin" | grep -B3 -E '\b(movw|movt|ubfx|sbfx|bfi|bfc|cbz|cbnz|udiv|sdiv)\b' | head -n 20 || true
           n=$(arm-linux-gnueabihf-objdump -d "$bin" | grep -cE '\b(movw|movt|ubfx|sbfx|bfi|bfc|cbz|cbnz|udiv|sdiv)\b' || true)
           echo "ARMv7-only instructions: $n"
           [ "$n" = 0 ]
