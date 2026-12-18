@@ -9,6 +9,8 @@
 name: ARMv6
 
 on:
+  push:
+    branches: [port/armv6-ci-test]   # integration test only
   workflow_dispatch:
     inputs:
       version:
