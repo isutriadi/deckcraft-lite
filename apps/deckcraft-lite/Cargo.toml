@@ -1,0 +1,105 @@
+[package]
+name = "deckcraft-lite"
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+publish = false
+description = "DeckCraft for the Raspberry Pi 1: the desktop engine in a classic X11 window drawn by the CPU"
+
+# Separate from the DeckCraft workspace (see the root Cargo.toml `exclude`).
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[dependencies]
+ab_glyph_rasterizer = "0.1.10"
+deckcraft-anim = { path = "../../crates/anim" }
+deckcraft-engine = { path = "../../crates/engine" }
+deckcraft-fonts = { path = "../../crates/fonts" }
+deckcraft-geom = { path = "../../crates/geom" }
+deckcraft-model = { path = "../../crates/model" }
+deckcraft-render = { path = "../../crates/render" }
+deckcraft-text = { path = "../../crates/text" }
+# The Open and Save dialog, the colour palette and the words every Ruztpi application shows.
+ruztpi-dialog = { git = "https://github.com/dev-sutriadi/oldraspi-common", tag = "v0.8.0" }
+ruztpi-text = { git = "https://github.com/dev-sutriadi/oldraspi-common", tag = "v0.8.0" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+skrifa = "0.47"
+x11rb = "0.13.2"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The engine is large and most of it runs rarely, so it is built small: fewer pages to read from the
+# SD card and to keep in memory. What runs for every repaint is built fast.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 16
+debug = 0
+
+[profile.release.package.deckcraft-lite]
+opt-level = 3
+
+[profile.release.package.deckcraft-render]
+opt-level = 3
+
+[profile.release.package.deckcraft-text]
+opt-level = 3
+
+[profile.release.package.deckcraft-geom]
+opt-level = 3
+
+[profile.release.package.deckcraft-model]
+opt-level = 3
+
+[profile.release.package.vello_cpu]
+opt-level = 3
+
+[profile.release.package.vello_common]
+opt-level = 3
+
+[profile.release.package.kurbo]
+opt-level = 3
+
+[profile.release.package.peniko]
+opt-level = 3
+
+[profile.release.package.harfrust]
+opt-level = 3
+
+[profile.release.package.ab_glyph_rasterizer]
+opt-level = 3
+
+[profile.release.package.skrifa]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+# The same library versions as the DeckCraft workspace: see the root Cargo.toml.
+[patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "=0.8.2" }

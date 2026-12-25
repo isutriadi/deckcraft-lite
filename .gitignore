@@ -1,6 +1,7 @@
 *~
 plan/
 /target
+/apps/deckcraft-lite/target
 /target-*/
 /dist
 /corpus
