@@ -279,7 +279,7 @@ fn placed(s: &Session, id: &'static str, mut params: Json, height: Option<f64>) 
         let (page, x) = (d.doc.slide_size, place(title));
         let top = x.y + x.h + page.height * 0.03;
         // A title at the foot of the slide leaves no room under it.
-        room = (top < page.height * 0.6).then(|| [x.x, top, x.w, page.height * 0.92 - top]);
+        room = (top < page.height * 0.6).then_some([x.x, top, x.w, page.height * 0.92 - top]);
     }
     if let Some([x, y, w, h]) = room {
         params["rect"] = json!([x, y, w, height.unwrap_or(h).min(h)]);
