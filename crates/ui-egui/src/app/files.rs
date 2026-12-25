@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use craft::host::{PickId, PickRequest, Picked, WriteIntent};
-use deckcraft_engine::cmd::file::{WRITABLE_EXTENSIONS, format_for_path, mark_saved_snapshot, save_bytes, writable_format_for_path};
+use deckcraft_engine::cmd::file::{WRITABLE_EXTENSIONS, format_for_path, mark_saved_snapshot, not_kept, save_bytes, writable_format_for_path};
 use deckcraft_model::Presentation;
 
 use super::{FilePlace, FilePurpose, FileTarget, LocatedPlace, RECENT_MAX, SlideApp, Target, UiRequest, Value, ViewMode, json, media};
@@ -101,10 +101,11 @@ fn open_request(purpose: &str) -> PickRequest {
         "video" => request.filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"]),
         "theme" => request.filter("Themes and presentations", &["thmx", "pptx", "potx", "ppsx"]).filter("Office Theme", &["thmx"]),
         _ => request
-            .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "ppt", "pot", "pps"])
+            .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "odp", "otp", "ppt", "pot", "pps"])
             .filter("DeckCraft", &["deckcraft"])
             .filter("PowerPoint", &["pptx", "potx", "ppsx"])
             .filter("PowerPoint 97-2003", &["ppt", "pot", "pps"])
+            .filter("OpenDocument", &["odp", "otp"])
             .filter("Outline", &["txt", "md", "rtf"]),
     }
 }
@@ -124,6 +125,8 @@ fn is_presentation_name(lower: &str) -> bool {
         || lower.ends_with(".pptx")
         || lower.ends_with(".potx")
         || lower.ends_with(".ppsx")
+        || lower.ends_with(".odp")
+        || lower.ends_with(".otp")
         || lower.ends_with(".ppt")
         || lower.ends_with(".pot")
         || lower.ends_with(".pps")
@@ -248,6 +251,7 @@ impl SlideApp {
             "jpeg" | "jpg" => ("jpg", "jpeg", false),
             "jpegAll" => ("jpg", "jpeg", true),
             "pptx" => ("pptx", "pptx", false),
+            "odp" => ("odp", "odp", false),
             "outline" | "txt" => ("txt", "txt", false),
             "rtf" => ("rtf", "rtf", false),
             "deckcraft" => ("deckcraft", "deckcraft", false),
@@ -1025,14 +1029,14 @@ impl SlideApp {
                 });
                 match result {
                     Ok(()) => {
-                        self.set_status(format!("Saved {}", path.display()));
+                        self.set_status(format!("Saved {}{}", path.display(), self.left_out(uid, &transfer.source, &path.to_string_lossy())));
                         SaveOutcome::Saved
                     }
                     Err(e) => self.file_failure(format!("Couldn't save {name}: {e}")),
                 }
             }
             Picked::Downloaded(name) => {
-                self.set_status(format!("Downloaded {name}"));
+                self.set_status(format!("Downloaded {name}{}", self.left_out(uid, &transfer.source, &name)));
                 SaveOutcome::Downloaded
             }
             Picked::Failed(e) | Picked::Unavailable(e) => self.file_failure(format!("Couldn't save {name}: {e}")),
@@ -1058,6 +1062,13 @@ impl SlideApp {
         {
             self.close_backstage();
         }
+    }
+
+    /// What the file at `path` does not hold of the presentation as it is, to say after it is saved.
+    fn left_out(&self, uid: u64, source: &SaveSource, path: &str) -> String {
+        let open = || self.session.documents().iter().find(|d| d.uid == uid).map(|d| &d.doc);
+        let lost = source.document_snapshot().or_else(open).map(|d| not_kept(d, format_for_path(path))).unwrap_or_default();
+        if lost.is_empty() { String::new() } else { format!(". This format does not hold everything as it is: {}", lost.join("; ")) }
     }
 
     fn write_saved_files(&self, transfer: &SaveTransfer, path: &Path) -> Result<(), String> {
@@ -1107,7 +1118,7 @@ impl SlideApp {
 }
 
 fn is_presentation_save_format(format: &str) -> bool {
-    matches!(format, "deckcraft" | "pptx" | "potx" | "ppsx")
+    matches!(format, "deckcraft" | "pptx" | "potx" | "ppsx" | "odp")
 }
 
 fn presentation_save_format(path: &str) -> Option<&'static str> {
@@ -1128,6 +1139,7 @@ pub(crate) fn save_target(doc: &deckcraft_engine::DocState) -> (String, &'static
             let format = match doc.opened_format {
                 Some(OpenedFileFormat::DeckCraft) => "deckcraft",
                 Some(OpenedFileFormat::OpenXml) => "pptx",
+                Some(OpenedFileFormat::OpenDocument) => "odp",
                 None if current.to_ascii_lowercase().ends_with(".slidecraft") => "deckcraft",
                 None => "pptx",
             };

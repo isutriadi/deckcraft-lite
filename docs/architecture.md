@@ -19,7 +19,7 @@ nothing below L6 uses egui, eframe, winit or rfd.
 | L1 | `model`, `fonts` | Presentation, masters, layouts, slides, shapes, text, themes, tables, charts, transitions, animations, placeholder inheritance (`resolve`); font database (craft-fonts + system) with metric-compatible substitutes for Office fonts (Carlito for Calibri, Caladea for Cambria, Liberation for Arial/Times) |
 | L2 | `text`, `anim`, `format`, `media` | Shaping (HarfRust), UAX #9 bidi, UAX #14 line breaking, autofit, caret hit testing; per-shape animation state over time, the show state machine, transition frame layouts, Morph matching; `.deckcraft` (zip + JSON + media) and outline text; media probing, decoding, mixer and clock (MP4/MOV, MKV/WebM and Ogg demuxers from craft-media and the Opus decoder from craft-audio, the H.264, HEVC, VP9 and AV1 decoders from craft-video, all in craft-libs) |
 | L3 | `render`, `pptx`, `ppt` | `vello_cpu` raster of slides, masters and layouts (fills, outlines, effects, pictures, tables, charts, Morph frames); PPTX import/export from ECMA-376; PowerPoint 97–2003 import from [MS-PPT], [MS-ODRAW] and [MS-CFB] |
-| L4 | `pdf` | App-owned export layout and rendering through the shared `craft-pdf` writer |
+| L4 | `pdf`, `odp` | App-owned export layout and rendering through the shared `craft-pdf` writer; OpenDocument Presentation import and export from ODF 1.3 |
 | L5 | `engine` | Sessions, documents, selection, undo history on shared slide snapshots, the command registry (320 commands in `cmd/*`), pointer tools, keys, AutoRecover, the panic guard (`guard.rs`) |
 | L6 | `ui-egui`, `mcp` | The PowerPoint-style interface (ribbon with 10 tabs + contextual tabs, canvas, thumbnails, panes, 41 dialogs, show and presenter windows, the JSON control channel); the MCP server (JSON-RPC 2.0 over stdio), headless or connected to a running app |
 | apps | `deckcraft` (desktop: eframe/wgpu, cpal audio, logging), `deckcraft-cli` (run, render, convert, mcp, app), `deckcraft-web` (trunk; WebGPU with WebGL2 fallback), `xtask` | Exempt from layering |
@@ -90,6 +90,12 @@ never reuse that first-line-only stop.
   becomes a master with the standard layouts, a title master a layout of it; text carries its
   formatting with the master's text styles resolved into it, and group children are placed in slide
   points. Every read is checked and every walk bounded. A `.ppt` opens without a save path.
+- **OpenDocument** (`crates/odp`): packages with craft-odf, XML with craft-xml. The writer puts
+  resolved values in standard ODF, so other programs show the same, and DeckCraft's own (theme
+  references, layouts, masters) in a `deckcraft` namespace and one package part. The reader uses
+  those when present and otherwise builds a master from each master page's look; `simplify` then
+  drops from slides whatever they would inherit. It stays an app crate until another app needs
+  presentations.
 - **Native** (`crates/format`): zip with `mimetype`, `presentation.json`, `media/<id>` and
   `chart-parts/<index>`. Chart relationships and payload references stay in the manifest; binary
   chart parts use bounded ZIP reads and share the media byte/item budgets. Earlier inline chart
@@ -107,6 +113,7 @@ macOS, Windows, Linux, FreeBSD and web artifacts.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-25 | minor | `odp` crate (L4): OpenDocument Presentation import and export |
 | 2026-11-30 | minor | PR #1671 merge: center/decimal tab clamping and visible-segment wrapping retain absolute-edge coordinates, binary-search stop selection and first-line hanging-indent behavior |
 | 2026-11-12 | trivial | The `metafile` crate is gone: `render` reads EMF/WMF with craft-metafile from craft-libs |
 | 2026-11-12 | trivial | The `bitstream`, `h264`, `hevc`, `vp9` and `av1` crates are gone: `media` decodes video with craft-video from craft-libs |

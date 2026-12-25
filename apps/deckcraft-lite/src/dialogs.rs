@@ -8,9 +8,9 @@ use serde_json::{Value as Json, json};
 use crate::form::{Field, Form, number};
 use crate::lang::{fill, tr};
 
-pub(crate) const DOCUMENTS: [&str; 5] = ["pptx", "ppt", "ppsx", "potx", "deckcraft"];
-/// What the engine can write.
-pub(crate) const SAVES: [&str; 2] = ["pptx", "deckcraft"];
+pub(crate) const DOCUMENTS: [&str; 7] = ["pptx", "odp", "ppt", "ppsx", "potx", "otp", "deckcraft"];
+/// What can be saved: the older `.ppt` is only opened.
+pub(crate) const SAVES: [&str; 3] = ["pptx", "odp", "deckcraft"];
 pub(crate) const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "bmp"];
 const FONTS: [&str; 6] = ["Arial", "Calibri", "Courier New", "DejaVu Sans", "Tahoma", "Times New Roman"];
 pub(crate) const SIZES: [&str; 17] = ["8", "10", "12", "14", "16", "18", "20", "24", "28", "32", "36", "40", "44", "48", "54", "60", "72"];
