@@ -37,7 +37,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.save", "Save", ["File"], Some("Cmd+S"), "{path?, format?: deckcraft|pptx}", has_doc, save),
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
-        cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx} → {data: base64}", has_doc, save_bytes_cmd),
+        cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx|odp} → {data: base64}", has_doc, save_bytes_cmd),
         cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|txt|rtf|pdf|gif (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, transparentBackground?: bool (png: leave the slide background out), width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg; files carry the format's extension when path has none); gif adds frames, width, height, secondsPerSlide", has_doc, export),
         cmd!(
             query "file.info",
@@ -179,6 +179,17 @@ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Ve
         deckcraft_format::repair(&mut p);
         return Ok((p, lost, vec![]));
     }
+    if deckcraft_odp::sniff(bytes) {
+        let mut p = deckcraft_odp::import(bytes).map_err(|e| match e {
+            deckcraft_odp::OdpError::Encrypted => {
+                EngineError::Other(format!("{name} is password-protected. DeckCraft can't open password-protected presentations yet."))
+            }
+            other => EngineError::Other(format!("{name}: {other}")),
+        })?;
+        deckcraft_format::repair(&mut p);
+        probe_clips(&mut p);
+        return Ok((p, vec![], vec![]));
+    }
     let lower = name.to_ascii_lowercase();
     let rtf = deckcraft_format::rtf::sniff_rtf(bytes);
     if rtf || lower.ends_with(".txt") || lower.ends_with(".md") {
@@ -282,6 +293,7 @@ pub fn add_opened(s: &mut Session, name: &str, path: Option<String>, p: Presenta
 pub enum OpenedFileFormat {
     DeckCraft,
     OpenXml,
+    OpenDocument,
 }
 
 /// A presentation read from disk, not yet added to a session: [`read_presentation_file`] needs no
@@ -291,7 +303,7 @@ pub enum OpenedFileFormat {
 pub struct LoadedFile {
     pub path: String,
     pub doc: Presentation,
-    /// A native or Open XML presentation can keep its path; imported outlines cannot.
+    /// A native, Open XML or OpenDocument presentation can keep its path; imported outlines cannot.
     pub format: Option<OpenedFileFormat>,
     /// What the file had lost or damaged.
     pub damaged: Damage,
@@ -317,6 +329,8 @@ fn load_presentation(path: &str, bytes: &[u8], from_disk: bool) -> Result<Loaded
     let (doc, damaged) = open_checked(path, bytes)?;
     let format = if deckcraft_format::sniff(bytes) {
         Some(OpenedFileFormat::DeckCraft)
+    } else if deckcraft_odp::sniff(bytes) {
+        Some(OpenedFileFormat::OpenDocument)
     } else {
         deckcraft_pptx::sniff(bytes).then_some(OpenedFileFormat::OpenXml)
     };
@@ -453,10 +467,11 @@ fn report_damage(s: &mut Session, damaged: &Damage) -> Result<()> {
     Ok(())
 }
 
-/// Encode the presentation in `format` (`deckcraft`, `pptx`, `potx`, `ppsx`, `outline`, `txt`, `pdf`, `gif`).
+/// Encode the presentation in `format` (`deckcraft`, `pptx`, `potx`, `ppsx`, `odp`, `outline`, `txt`, `pdf`, `gif`).
 pub fn save_bytes(doc: &Presentation, format: &str) -> Result<Vec<u8>> {
     match format {
         f @ ("pptx" | "potx" | "ppsx") => deckcraft_pptx::export_as(doc, f).map_err(|e| EngineError::Other(e.to_string())),
+        "odp" => deckcraft_odp::export(doc).map_err(|e| EngineError::Other(e.to_string())),
         "outline" => Ok(deckcraft_format::slides_to_outline(doc).into_bytes()),
         "txt" => Ok(outline_txt_bytes(&deckcraft_format::slides_to_outline(doc))),
         "rtf" => Ok(deckcraft_format::rtf::slides_to_rtf(doc).into_bytes()),
@@ -552,16 +567,31 @@ pub fn parse_slide_range(text: &str, count: usize) -> Result<Vec<usize>> {
     Ok(out)
 }
 
+/// The answer of writing `bytes` to `path`, with what the format does not hold of `doc`.
+fn saved_reply(doc: &Presentation, path: &str, format: &str, bytes: usize) -> Value {
+    let mut out = json!({"path": path, "bytes": bytes});
+    let not_kept = not_kept(doc, format);
+    if !not_kept.is_empty() {
+        out["notKept"] = json!(not_kept);
+    }
+    out
+}
+
+/// What a file of `format` does not hold of `doc` as it is, in English, to tell the user after saving.
+pub fn not_kept(doc: &Presentation, format: &str) -> Vec<&'static str> {
+    if format == "odp" { deckcraft_odp::not_kept(doc).into_iter().map(deckcraft_odp::NotKept::text).collect() } else { vec![] }
+}
+
 /// PDF bytes for `doc` with [`pdf_options`] from `p`.
 pub fn pdf_bytes(doc: &Presentation, p: &Value) -> Result<Vec<u8>> {
     deckcraft_pdf::export(doc, &pdf_options(p, doc.slides.len())?).map_err(|e| EngineError::Other(e.to_string()))
 }
 
 /// The output extensions [`format_for_path`] maps to a writer of that format.
-pub const WRITABLE_EXTENSIONS: &[&str] = &["deckcraft", "pptx", "potx", "ppsx", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md", "rtf"];
+pub const WRITABLE_EXTENSIONS: &[&str] = &["deckcraft", "pptx", "potx", "ppsx", "odp", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md", "rtf"];
 
 /// The format a file named `path` is written in, or `None` when its extension names no format
-/// DeckCraft writes (`.odp`, `.svg`, no extension …): [`format_for_path`] would save
+/// DeckCraft writes (`.ppt`, `.svg`, no extension …): [`format_for_path`] would save
 /// those as native `.deckcraft` bytes under the wrong name.
 pub fn writable_format_for_path(path: &str) -> Option<&'static str> {
     let ext = std::path::Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
@@ -572,7 +602,7 @@ pub fn writable_format_for_path(path: &str) -> Option<&'static str> {
 fn writable_format(path: &str) -> Result<&'static str> {
     writable_format_for_path(path).ok_or_else(|| {
         EngineError::Other(format!(
-            "{path}: DeckCraft cannot save this file type; save as .pptx, .potx, .ppsx, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md or .rtf"
+            "{path}: DeckCraft cannot save this file type; save as .pptx, .potx, .ppsx, .odp, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md or .rtf"
         ))
     })
 }
@@ -592,7 +622,7 @@ fn same_save_format(path: &str, path_format: &str, format: &str) -> bool {
 /// Whether an explicit export format may be written under `path`. A path with no extension
 /// claims no file type, so `out --format png` keeps working. A path with one must name the same
 /// writer [`same_save_format`] allows for Save, with its `txt`/`outline` and `jpg`/`jpeg`
-/// aliases; an extension DeckCraft does not write (`.pptm`, `.odp`) never matches.
+/// aliases; an extension DeckCraft does not write (`.pptm`, `.ppt`) never matches.
 fn export_format_matches_path(path: &str, format: &str) -> bool {
     let has_extension = std::path::Path::new(path).extension().is_some_and(|ext| !ext.is_empty());
     if !has_extension {
@@ -620,6 +650,8 @@ pub fn format_for_path(path: &str) -> &'static str {
         "potx"
     } else if l.ends_with(".ppsx") {
         "ppsx"
+    } else if l.ends_with(".odp") {
+        "odp"
     } else if l.ends_with(".png") {
         "png"
     } else if l.ends_with(".jpg") || l.ends_with(".jpeg") {
@@ -668,8 +700,9 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
     let format = outline_format(&path, format);
     let bytes = save_bytes(&s.doc()?.doc, format)?;
     write_file(&path, &bytes)?;
-    mark_saved(s, Some(path.clone()))?;
-    Ok(json!({"path": path, "bytes": bytes.len()}))
+    let reply = saved_reply(&s.doc()?.doc, &path, format, bytes.len());
+    mark_saved(s, Some(path))?;
+    Ok(reply)
 }
 
 fn save_as(s: &mut Session, p: &Value) -> Result<Value> {
@@ -839,10 +872,10 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
                 "secondsPerSlide": f64::from(out.delay_cs) / 100.0,
             }))
         }
-        "pptx" | "potx" | "ppsx" | "deckcraft" | "outline" | "txt" | "rtf" => {
+        "pptx" | "potx" | "ppsx" | "odp" | "deckcraft" | "outline" | "txt" | "rtf" => {
             let bytes = save_bytes(&st.doc, &format)?;
             write_file(&path, &bytes)?;
-            Ok(json!({"path": path, "bytes": bytes.len()}))
+            Ok(saved_reply(&st.doc, &path, &format, bytes.len()))
         }
         other => Err(bad("file.export", format!("unknown format `{other}`"))),
     }

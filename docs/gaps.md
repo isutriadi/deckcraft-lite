@@ -131,10 +131,11 @@ Detail in [file-format-parity.md](file-format-parity.md).
   such. PICT pictures are missing, and embossed text comes in plain.
 - **Estimate:** 10–18 h (transitions and build effects, interactive info, tables, a corpus).
 
-### No OpenDocument `.odp`
-- **Evidence:** PowerPoint opens and saves `.odp`.
-- **Impact:** LibreOffice users and public-sector exchange.
-- **Estimate:** 12–20 h (read and write the common subset).
+### OpenDocument `.odp` keeps the common subset
+- **Evidence:** `crates/odp`; what a file does not hold is in its `kept.rs` and is told after saving.
+- **Impact:** charts of other kinds become tables, effects other than shadows and emphasis or motion
+  animations are lost in other programs, and password-protected files are refused.
+- **Estimate:** 6–10 h (more chart kinds, SVG pictures, a corpus of files we own).
 
 ### PDF export rasterizes slide artwork
 - **Evidence:** `crates/pdf` places each slide as an image under a selectable text layer, links and

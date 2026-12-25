@@ -62,8 +62,8 @@ reference renders, a Windows tester with the affected GPUs, native speakers to r
 ## After beta: toward full parity (~245–440 h more)
 
 SmartArt depth, the remaining animation effects and motion paths, edit-point segment types and
-3-D depth, bundled proofing dictionaries, Zoom depth, recording, video export, legacy `.ppt` import
-and `.odp` (owner decision), GPU rasterization, hardware video decode, pen tilt (pressure already
+3-D depth, bundled proofing dictionaries, Zoom depth, recording, video export, legacy `.ppt` import,
+GPU rasterization, hardware video decode, pen tilt (pressure already
 scales ink width) and pinch zoom, the other 21 languages with RTL mirroring, a larger template
 gallery (six original starters ship), and local AI features (owner decision on models). Itemized
 with hours in [gaps.md](gaps.md).

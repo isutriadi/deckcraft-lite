@@ -1,0 +1,22 @@
+[package]
+name = "deckcraft-odp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DeckCraft ODP: OpenDocument Presentation import and export, written from the public OASIS ODF 1.3 standard"
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-odf.workspace = true
+craft-xml.workspace = true
+deckcraft-model = { workspace = true }
+deckcraft-geom = { workspace = true }
+deckcraft-color = { workspace = true }
+deckcraft-render = { workspace = true }
+deckcraft-text = { workspace = true }
+kurbo = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

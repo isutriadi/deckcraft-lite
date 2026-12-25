@@ -160,6 +160,8 @@ pub(crate) struct App {
     /// The toolbar has the keyboard.
     pub on_bar: bool,
     pub notice: String,
+    /// What the last save could not keep, as told.
+    lost: String,
     /// The session, view or window changed since the last sync.
     pub touched: bool,
     /// Scroll to the caret or the slide.
@@ -329,6 +331,7 @@ pub(crate) fn run(files: &[PathBuf]) -> Result<()> {
         tool: None,
         on_bar: false,
         notice: String::new(),
+        lost: String::new(),
         touched: true,
         follow: true,
         format: Json::Null,
@@ -900,7 +903,12 @@ impl App {
     /// Say in a box of its own that something did not work.
     pub fn fail(&mut self, text: &str) {
         self.then = Then::Stay;
-        let words = tr(text).split_whitespace();
+        self.tell(tr(text));
+    }
+
+    /// Say something in a box of its own, in lines that fit it.
+    fn tell(&mut self, text: &str) {
+        let words = text.split_whitespace();
         let mut lines: Vec<String> = vec![String::new()];
         for word in words {
             let line = lines.last().map(|l| format!("{l} {word}")).unwrap_or_default();
@@ -976,13 +984,21 @@ impl App {
             "png" => self.s.execute("file.export", &json!({"path": text, "format": "png", "slide": slide, "scale": 2})),
             _ => self.s.execute("file.export", &json!({"path": text, "format": "pdf", "dpi": PDF_DPI})),
         };
-        if let Err(e) = done {
-            return self.fail(&told(&e));
-        }
+        let done = match done {
+            Ok(d) => d,
+            Err(e) => return self.fail(&told(&e)),
+        };
         self.hide();
         let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.say(&fill(tr("{0} saved"), &[&file]));
         if name == "saveAs" {
+            let lost: Vec<&str> = done["notKept"].as_array().into_iter().flatten().filter_map(Json::as_str).map(tr).collect();
+            let lost = lost.join("; ");
+            // Said once, not at every save.
+            if self.then == Then::Stay && !lost.is_empty() && lost != self.lost {
+                self.tell(&fill(tr("{0} saved, but this format does not hold everything as it is: {1}. Save as .pptx to keep it."), &[&file, &lost]));
+            }
+            self.lost = lost;
             self.finish();
         }
     }

@@ -52,6 +52,13 @@ xdotool key Escape F12 ctrl+a
 words kedua.pptx
 xdotool key Return
 saved kedua.pptx
+xdotool key F12 ctrl+a
+words ketiga.odp
+xdotool key Return
+saved ketiga.odp
+xdotool key ctrl+w ctrl+o
+words ketiga.odp
+xdotool key Return
 python3 - <<'PY'
 import re
 from zipfile import ZipFile
@@ -67,6 +74,10 @@ assert body == ['Agenda', 'Pembukaan', 'Doa bersama'], body
 assert 'lvl="1"' in xml, xml
 assert texts('kedua.pptx', 1)[0] == ['Rapat Desa 2027'], texts('kedua.pptx', 1)
 assert texts('kedua.pptx', 2)[0] == body, texts('kedua.pptx', 2)
+with ZipFile('ketiga.odp') as deck:
+    assert deck.infolist()[0].filename == 'mimetype', deck.namelist()
+    page = deck.read('content.xml').decode()
+assert all(t in page for t in ['Rapat Desa 2027'] + body), page
 print('The reopened presentation kept its text and took the change')
 PY
 

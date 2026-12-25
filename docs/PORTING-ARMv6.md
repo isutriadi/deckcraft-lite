@@ -39,7 +39,7 @@ Periksa `/proc/meminfo`, `/proc/<pid>/status` dan `vmstat 1`. Catat proses yang 
 
 ## Hasil: Ruztpi DeckCraft, jendela klasik tanpa OpenGL
 
-25 Desember 2026, versi 0.2.0. `apps/deckcraft-lite` memakai mesin DeckCraft desktop (PPTX, tabel, bagan, master, desain)
+25 Desember 2026, versi 0.2.0 (ODP sejak 0.3.0). `apps/deckcraft-lite` memakai mesin DeckCraft desktop (PPTX dan ODP, PPT hanya dibuka, tabel, bagan, master, desain)
 dengan jendela sendiri bergaya paket kantor sekitar tahun 2000. Program menggambar dengan CPU langsung ke X11,
 hanya menggambar ulang dan mengirim bagian layar yang berubah, dan tidak bekerja saat tidak ada kejadian.
 

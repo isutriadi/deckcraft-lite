@@ -1706,12 +1706,13 @@ fn writable_format_for_path_rejects_formats_deckcraft_does_not_write() {
     use crate::cmd::file::writable_format_for_path as f;
     assert_eq!(f("a.deckcraft"), Some("deckcraft"));
     assert_eq!(f("dir/A.PPTX"), Some("pptx"));
+    assert_eq!(f("a.odp"), Some("odp"));
     assert_eq!(f("a.pdf"), Some("pdf"));
     assert_eq!(f("a.jpg"), Some("jpeg"));
     assert_eq!(f("a.txt"), Some("txt"));
     assert_eq!(f("a.md"), Some("outline"));
     assert_eq!(f("a.gif"), Some("gif"));
-    for path in ["a.odp", "a.bmp", "a.svg", "a.outline", "a", "dir.v2/a"] {
+    for path in ["a.sxi", "a.bmp", "a.svg", "a.outline", "a", "dir.v2/a"] {
         assert_eq!(f(path), None, "{path}");
     }
 }
@@ -8868,7 +8869,7 @@ fn unsupported_save_paths_are_refused_and_write_nothing() {
     let dir = std::env::temp_dir().join(format!("deckcraft-save-ext-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    for name in ["a.pptm", "a.ppt", "a.pot", "a.potm", "a.pps", "a.ppsm", "a.odp", "a.xml", "a.svg", "a.bmp", "a"] {
+    for name in ["a.pptm", "a.ppt", "a.pot", "a.potm", "a.pps", "a.ppsm", "a.sxi", "a.xml", "a.svg", "a.bmp", "a"] {
         let mut s = Session::new();
         sample::open_sample(&mut s).unwrap();
         let path = dir.join(name).to_string_lossy().to_string();
@@ -8913,7 +8914,7 @@ fn unsupported_extensionless_save_is_refused_even_with_an_explicit_format() {
 fn save_bytes_rejects_an_unknown_format() {
     let mut s = Session::new();
     sample::open_sample(&mut s).unwrap();
-    let err = s.execute("file.saveBytes", &json!({"format": "odp"})).unwrap_err();
+    let err = s.execute("file.saveBytes", &json!({"format": "sxi"})).unwrap_err();
     assert!(err.to_string().contains("unknown save format"), "{err}");
     assert!(s.execute("file.saveBytes", &json!({"format": "deckcraft"})).is_ok());
 }
@@ -8986,10 +8987,10 @@ fn a_mismatched_export_leaves_the_destination_untouched() {
     assert_eq!(std::fs::read(&svg).unwrap(), b"sentinel", "no PNG bytes under the SVG name");
 
     // An extension DeckCraft does not write, and no file to replace.
-    let odp = dir.join("deck.odp").to_string_lossy().to_string();
-    let err = s.execute("file.export", &json!({"path": odp, "format": "pptx"})).unwrap_err();
+    let other = dir.join("deck.sxi").to_string_lossy().to_string();
+    let err = s.execute("file.export", &json!({"path": other, "format": "pptx"})).unwrap_err();
     assert!(err.to_string().contains("does not match"), "{err}");
-    assert!(!std::path::Path::new(&odp).exists(), "a refused export creates nothing");
+    assert!(!std::path::Path::new(&other).exists(), "a refused export creates nothing");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -9456,4 +9457,36 @@ fn insert_smartart_answers_the_generated_shape_ids() {
     let kids = smartart_child_ids(&s, &r["id"]);
     assert!(!kids.is_empty(), "{r}");
     assert_eq!(r["ids"], json!(kids), "{r}");
+}
+
+#[test]
+fn the_sample_deck_comes_back_the_same_from_an_odp_file() {
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    s.execute("comment.add", &json!({"text": "Check this", "x": 10, "y": 20})).unwrap();
+    s.execute("slide.notes", &json!({"text": "Say hello\nThen wait"})).unwrap();
+    s.execute("slide.hide", &json!({"index": 1, "hidden": true})).unwrap();
+    let before = s.doc().unwrap().doc.clone();
+    let bytes = deckcraft_odp::export(&before).unwrap();
+    let after = deckcraft_odp::import(&bytes).unwrap();
+
+    assert_eq!(after.validate(), Vec::<String>::new());
+    assert_eq!(before.slides.len(), after.slides.len());
+    for (a, b) in before.slides.iter().zip(&after.slides) {
+        let layout = |p: &deckcraft_model::Presentation, l| p.layout(l).map(|(_, l)| l.name.clone());
+        assert_eq!(layout(&before, a.layout), layout(&after, b.layout));
+        assert_eq!((a.title(), a.notes_text(), a.hidden, a.comments.len()), (b.title(), b.notes_text(), b.hidden, b.comments.len()));
+        assert_eq!(a.transition, b.transition);
+        let look = |p: &deckcraft_model::Presentation, s: &deckcraft_model::Slide| {
+            let ctx = deckcraft_model::resolve::Ctx::for_slide(p, s).unwrap();
+            let mut all = vec![];
+            deckcraft_model::walk(&s.shapes, &mut |s, depth| {
+                let x = deckcraft_model::resolve::xfrm(&ctx, s);
+                let at = [x.x, x.y, x.w, x.h, x.rot].map(|v| v.round());
+                all.push((depth, s.kind_name(), s.ph.clone(), at, s.fill.clone(), s.text.as_ref().map(|t| t.text())));
+            });
+            all
+        };
+        assert_eq!(look(&before, a), look(&after, b), "{}", a.title());
+    }
 }

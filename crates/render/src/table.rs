@@ -142,7 +142,7 @@ pub fn resolve_style<'a>(ctx: &'a Ctx, t: &Table) -> Option<&'a TableStyleDef> {
     ctx.pres.table_styles.iter().find(|d| d.id.eq_ignore_ascii_case(&t.style))
 }
 
-#[allow(dead_code)]
+/// The look the table's style gives a cell.
 pub fn look(ctx: &Ctx, t: &Table, r: usize, c: usize) -> CellLook {
     look_with_def(ctx, resolve_style(ctx, t), t, r, c)
 }
