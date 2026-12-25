@@ -54,8 +54,8 @@ dibuat untuk ARMv7, jadi tidak boleh ikut tertaut.
 | Diukur | Hasil |
 |---|---|
 | Cara | `qemu-arm-static -cpu arm1176`, Xvfb 800x600 16-bit tanpa OpenGL. **Belum diuji di Pi 1 asli.** |
-| VmHWM, dua slide: tulis, simpan, buka lagi, pertunjukan | 53 MB, termasuk memori QEMU |
-| VmHWM setelah ekspor PDF | 97 MB, termasuk memori QEMU |
+| VmHWM, dua slide: tulis, simpan, buka lagi, pertunjukan | 52 MB, termasuk memori QEMU |
+| VmHWM setelah ekspor PDF | 96 MB, termasuk memori QEMU |
 | Menggambar slide di `deckcraft-cli` | sekitar 0,1 detik, 0,5 detik untuk yang terberat dari delapan |
 
 Yang dipangkas supaya ringan:

@@ -1,5 +1,7 @@
 //! The engine commands that the answers of a dialog become.
 use deckcraft_engine::Session;
+use deckcraft_model::text::TextBody;
+use deckcraft_model::{PhType, Shape, ShapeKind};
 use serde_json::{Value as Json, json};
 
 use crate::colors::rgb;
@@ -80,7 +82,12 @@ pub(crate) fn submit(s: &Session, f: &Form, button: usize) -> Answer {
         "replaceFont" => Ok(vec![("font.replace", json!({"from": f.get("font"), "to": f.get("font2")}))]),
         "transition" => transition(f, button == 1),
         "setup" => setup(s, f),
-        "chartType" | "chartData" | "chartOptions" | "chart" => chart(f),
+        "chart" => {
+            let kind = value_of(&CHARTS, &f.get("kind"));
+            // The slide has a title already.
+            Ok(placed(s, "insert.chart", json!({"type": kind}), None).into_iter().chain([("chart.options", json!({"title": null}))]).collect())
+        }
+        "chartType" | "chartData" | "chartOptions" => chart(f),
         "shape" | "size" | "align" | "changeShape" | "pictureFormat" => object(f, button),
         "tableFormat" => table(f),
         "animation" => Ok(animation(s, f, button)),
@@ -255,11 +262,35 @@ fn setup(s: &Session, f: &Form) -> Answer {
     Ok(vec![("show.setup", p)])
 }
 
+/// Insert something where the slide has room for it: in the place of an empty text box of the layout,
+/// or else under the title. `height` is for what has a height of its own.
+fn placed(s: &Session, id: &'static str, mut params: Json, height: Option<f64>) -> Steps {
+    let Some((d, slide)) = s.active().and_then(|d| d.current_slide().map(|slide| (d, slide))) else { return vec![(id, params)] };
+    let place = |shape| deckcraft_engine::cmd::xfrm_of(&d.doc, &d.selection, shape);
+    let is = |shape: &Shape, kinds: &[PhType]| shape.ph.as_ref().is_some_and(|p| kinds.contains(&p.kind));
+    let empty = |shape: &Shape| matches!(shape.kind, ShapeKind::Shape) && shape.text.as_ref().is_none_or(TextBody::is_empty);
+    let mut steps = Steps::new();
+    let mut room = None;
+    if let Some(body) = slide.shapes.iter().find(|x| is(x, &[PhType::Body, PhType::Obj]) && empty(x)) {
+        let x = place(body);
+        room = Some([x.x, x.y, x.w, x.h]);
+        steps.push(("edit.delete", json!({"ids": [body.id]})));
+    } else if let Some(title) = slide.shapes.iter().find(|x| is(x, &[PhType::Title])) {
+        let (page, x) = (d.doc.slide_size, place(title));
+        let top = x.y + x.h + page.height * 0.03;
+        // A title at the foot of the slide leaves no room under it.
+        room = (top < page.height * 0.6).then(|| [x.x, top, x.w, page.height * 0.92 - top]);
+    }
+    if let Some([x, y, w, h]) = room {
+        params["rect"] = json!([x, y, w, height.unwrap_or(h).min(h)]);
+    }
+    steps.push((id, params));
+    steps
+}
+
 fn chart(f: &Form) -> Answer {
     let kind = json!({"type": value_of(&CHARTS, &f.get("kind"))});
     Ok(match f.name {
-        // The slide has a title already.
-        "chart" => vec![("insert.chart", kind), ("chart.options", json!({"title": null}))],
         "chartType" => vec![("chart.type", kind)],
         "chartOptions" => {
             let (title, legend) = (f.get("title"), value_of(&LEGENDS, &f.get("legend")).filter(|l| *l != "none"));
@@ -463,7 +494,8 @@ fn insert(s: &Session, f: &Form, button: usize) -> Answer {
             vec![("insert.wordArt", json!({"text": text, "style": f.at("style")}))]
         }
         "table" => {
-            vec![("insert.table", json!({"rows": within(f, "rows", 1.0..=75.0)? as u32, "cols": within(f, "cols", 1.0..=30.0)? as u32}))]
+            let (rows, cols) = (within(f, "rows", 1.0..=75.0)? as u32, within(f, "cols", 1.0..=30.0)? as u32);
+            placed(s, "insert.table", json!({"rows": rows, "cols": cols}), Some(f64::from(rows) * 30.0))
         }
         "diagram" => {
             // A leading tab puts an item under the one before it.

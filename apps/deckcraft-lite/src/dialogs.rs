@@ -1047,6 +1047,26 @@ mod tests {
     }
 
     #[test]
+    fn a_chart_or_table_goes_where_the_layout_has_room() {
+        for name in ["chart", "table"] {
+            for layout in ["Title and Content", "Title Only"] {
+                let mut s = Session::new();
+                s.execute("file.new", &json!({"size": [720, 540]})).expect("a presentation");
+                s.execute("slide.new", &json!({"layout": layout})).expect("a slide");
+                let f = form(&mut s, name);
+                let steps = submit(&s, &f, 0).expect(name);
+                execute(&mut s, &steps).expect(name);
+                let shapes = &s.active().and_then(|d| d.current_slide()).expect("a slide").shapes;
+                assert_eq!(shapes.len(), 2, "{name} on {layout} leaves no empty box");
+                let d = s.active().expect("open");
+                let place = |i: usize| deckcraft_engine::cmd::xfrm_of(&d.doc, &d.selection, &shapes[i]);
+                assert!(place(1).y >= place(0).y + place(0).h, "{name} is under the title of {layout}");
+                assert!(place(1).y + place(1).h <= 540.0, "{name} is on the slide");
+            }
+        }
+    }
+
+    #[test]
     fn indonesian_dialogs_are_whole_and_fit() {
         let words = crate::lang::tests::indonesian();
         let canvas = Canvas::new(1, 1);
