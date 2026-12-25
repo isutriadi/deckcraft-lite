@@ -112,6 +112,7 @@ PDF export uses the shared `craft-pdf` writer with import features disabled. See
 git clone https://github.com/storytold/deckcraft
 cd deckcraft
 cargo run --release -p deckcraft-cli -- render --sample --all --scale 1 out/
+cargo run --release --manifest-path apps/deckcraft-lite/Cargo.toml   # small X11 window for the Raspberry Pi 1
 ```
 
 On Linux, the build also needs the ALSA headers for slide-show sound: `alsa-lib-devel` on Fedora,

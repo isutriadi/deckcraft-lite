@@ -37,6 +37,41 @@ Pada titik awal ini belum ada hasil build atau benchmark ARMv6. Periksa riwayat 
 
 Periksa `/proc/meminfo`, `/proc/<pid>/status` dan `vmstat 1`. Catat proses yang hidup bersamaan. Target minimum baru terverifikasi setelah alur utama berjalan pada Pi 256 MB tanpa kehilangan data, kehabisan memori atau ketergantungan pada swap yang terus aktif.
 
+## Hasil: Ruztpi DeckCraft, jendela klasik tanpa OpenGL
+
+25 Desember 2026, versi 0.2.0. `apps/deckcraft-lite` memakai mesin DeckCraft desktop (PPTX, tabel, bagan, master, desain)
+dengan jendela sendiri bergaya paket kantor sekitar tahun 2000. Program menggambar dengan CPU langsung ke X11,
+hanya menggambar ulang dan mengirim bagian layar yang berubah, dan tidak bekerja saat tidak ada kejadian.
+
+```sh
+bash ports/armv6/gui.sh               # build, pemeriksaan ARMv6, tes, dan uji jendela
+bash ports/armv6/gui.sh --build-only  # tanpa tes
+```
+
+Hasilnya satu berkas musl statis (24 MB). Penautnya `rust-lld`: `libgcc` dari paket silang Debian/Ubuntu
+dibuat untuk ARMv7, jadi tidak boleh ikut tertaut.
+
+| Diukur | Hasil |
+|---|---|
+| Cara | `qemu-arm-static -cpu arm1176`, Xvfb 800x600 16-bit tanpa OpenGL. **Belum diuji di Pi 1 asli.** |
+| VmHWM, dua slide: tulis, simpan, buka lagi, pertunjukan | 52 MB, termasuk memori QEMU |
+| VmHWM setelah ekspor PDF | 96 MB, termasuk memori QEMU |
+| Menggambar slide di `deckcraft-cli` | sekitar 0,1 detik, 0,5 detik untuk yang terberat dari delapan |
+
+Yang dipangkas supaya ringan:
+
+- Animasi hanya muncul atau hilang seketika. Transisi memindahkan potongan gambar yang sudah jadi, paling lama
+  setengah detik. Transisi lain di berkas diganti dengan yang terdekat saat diputar.
+- Selama objek diseret hanya garis tepinya yang bergerak. Gambar kecil slide dibuat saat pengguna diam.
+- PDF memakai 120 titik per inci, bukan 200, karena slide disimpan sebagai gambar dan memorinya ikut naik.
+- Suara dan video tidak diputar.
+
+Batas yang diketahui:
+
+- Berkas `.ppt` lama bisa dibuka tetapi tidak bisa disimpan sebagai `.ppt`.
+- Kata yang salah eja di catatan tidak ikut ditanyakan. Pemeriksaan ejaan perlu kamus Hunspell.
+- Tata letak yang diedit di tampilan master tidak menampilkan teks contoh di kotak yang kosong.
+
 ## Catatan terkait
 
 - [wordcraft-lite](https://github.com/isutriadi/wordcraft-lite/blob/main/docs/PORTING-ARMv6.md)
