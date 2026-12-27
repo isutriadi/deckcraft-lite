@@ -248,6 +248,20 @@ impl App {
     pub(crate) fn start_show(&mut self, from: usize, only_shown: bool) -> Result<()> {
         let Some(doc) = self.s.active().map(|d| d.doc.clone()) else { return Ok(()) };
         let state = if only_shown { ShowState::new(&doc) } else { ShowState::start_at(&doc, from) };
+        self.run_show(doc, state)
+    }
+
+    /// Show the slides of one custom show.
+    pub(crate) fn start_custom(&mut self, name: &str) -> Result<()> {
+        let Some(doc) = self.s.active().map(|d| d.doc.clone()) else { return Ok(()) };
+        let Some(state) = ShowState::play_custom(&doc, name) else {
+            self.say("There is no such custom show");
+            return Ok(());
+        };
+        self.run_show(doc, state)
+    }
+
+    fn run_show(&mut self, doc: Arc<Presentation>, state: ShowState) -> Result<()> {
         if doc.slides.is_empty() || state.ended {
             self.say("There are no slides to show");
             return Ok(());

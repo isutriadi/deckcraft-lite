@@ -33,6 +33,8 @@ const UNDO: (usize, usize) = (50, 24 << 20);
 /// Small pictures wait until nothing was typed or clicked for this long.
 const QUIET: Duration = Duration::from_millis(400);
 /// Slides are drawn as pictures for a PDF. The engine's 200 would take 200 MB for eight slides, this takes 95.
+/// Pictures in one photo album.
+const ALBUM: usize = 60;
 const PDF_DPI: u32 = 120;
 const NAP: Duration = Duration::from_millis(40);
 
@@ -735,6 +737,14 @@ impl App {
             "png" => self.file_dialog("png"),
             "picture" => self.file_dialog("picture"),
             "reuse" => self.file_dialog("reuse"),
+            "template" | "outlineOut" | "outlineIn" | "album" | "backgroundPicture" => self.file_dialog(match name {
+                "template" => "template",
+                "outlineOut" => "outlineOut",
+                "outlineIn" => "outlineIn",
+                "album" => "album",
+                _ => "backgroundPicture",
+            }),
+            "connect" => return self.connect(),
             "save" => self.save(),
             "close" | "exit" => {
                 self.then = if name == "exit" { Then::Exit } else { Then::Close };
@@ -797,6 +807,16 @@ impl App {
             _ => self.dialog(name),
         }
         Ok(())
+    }
+
+    /// Join two marked shapes with a line that stays on them.
+    fn connect(&mut self) -> Result<()> {
+        let marked = self.s.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
+        let [from, to] = marked[..] else {
+            self.say("Select two objects first");
+            return Ok(());
+        };
+        self.command("shape.connect", &json!({"from": from.0, "to": to.0}))
     }
 
     fn turn_view(&mut self, name: &str) -> Result<()> {
@@ -940,6 +960,8 @@ impl App {
             },
             "pdf" => stem + ".pdf",
             "png" => format!("{stem}-{slide}.png"),
+            "template" => stem + ".potx",
+            "outlineOut" => stem + ".rtf",
             _ => String::new(),
         };
         self.hide();
@@ -982,6 +1004,8 @@ impl App {
         let done = match name {
             "saveAs" => self.s.execute("file.saveAs", &json!({"path": text})),
             "png" => self.s.execute("file.export", &json!({"path": text, "format": "png", "slide": slide, "scale": 2})),
+            "template" => self.s.execute("file.saveTemplate", &json!({"path": text})),
+            "outlineOut" => self.s.execute("file.export", &json!({"path": text, "format": "rtf"})),
             _ => self.s.execute("file.export", &json!({"path": text, "format": "pdf", "dpi": PDF_DPI})),
         };
         let done = match done {
@@ -1000,6 +1024,49 @@ impl App {
             }
             self.lost = lost;
             self.finish();
+        }
+    }
+
+    fn take_outline(&mut self, path: &Path) {
+        // A text outline is small; anything larger is not one.
+        let text = std::fs::metadata(path).ok().filter(|m| m.len() <= 4 << 20).and_then(|_| std::fs::read(path).ok());
+        let Some(text) = text else { return self.fail("The outline cannot be read") };
+        let markdown = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+        let p = json!({"text": String::from_utf8_lossy(&text), "markdown": markdown});
+        match self.s.execute("slide.fromOutline", &p) {
+            Ok(_) => self.follow = true,
+            Err(e) => self.fail(&told(&e)),
+        }
+    }
+
+    /// A photo album of the pictures beside the chosen one, in the order of their names.
+    fn take_album(&mut self, path: &Path) {
+        let picture = |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| dialogs::PICTURES.iter().any(|k| k.eq_ignore_ascii_case(e)));
+        let folder = path.parent().and_then(|d| std::fs::read_dir(d).ok());
+        let mut found: Vec<PathBuf> =
+            folder.into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file() && picture(p)).collect();
+        found.sort();
+        // As many as the Pi can hold.
+        let all = found.len();
+        found.truncate(ALBUM);
+        let pictures: Vec<Json> = found.iter().map(|p| json!({"path": p})).collect();
+        match self.s.execute("insert.photoAlbum", &json!({"pictures": pictures, "captions": false})) {
+            Ok(_) => {
+                self.arrange();
+                if all > ALBUM {
+                    self.say(&fill(tr("Only the first {0} pictures were taken"), &[&ALBUM.to_string()]));
+                }
+            }
+            Err(e) => self.fail(&told(&e)),
+        }
+    }
+
+    fn take_background(&mut self, path: &Path) {
+        let data = std::fs::metadata(path).ok().filter(|m| m.len() <= 32 << 20).and_then(|_| std::fs::read(path).ok());
+        let Some(data) = data else { return self.fail("The picture cannot be read") };
+        match self.s.execute("design.background", &json!({"picture": crate::tools::base64(&data)})) {
+            Ok(_) => self.follow = true,
+            Err(e) => self.fail(&told(&e)),
         }
     }
 
@@ -1098,6 +1165,14 @@ impl App {
             }
             Reply::Pick(id) => {
                 picked(&mut form, id);
+                // Another line of the order shows its own settings.
+                if form.name == "animation"
+                    && id == "order"
+                    && let Some(next) = dialogs::animation_at(&mut self.s, form.at("order"))
+                {
+                    self.show(next);
+                    return Ok(());
+                }
                 self.form = Some(form);
                 return Ok(());
             }
@@ -1147,6 +1222,11 @@ impl App {
                 };
             }
             (name, b) if b == last(name) => self.then = Then::Stay,
+            ("customShows", 2) => {
+                let typed = form.get("name");
+                let name = if typed.is_empty() { form.get("list") } else { typed };
+                return self.start_custom(&name);
+            }
             _ => return self.submit(form, button),
         }
         Ok(())
@@ -1182,10 +1262,11 @@ impl App {
                 // The order of the animations is changed step by step.
                 "animation" if button > 0 => {
                     let to = steps.first().and_then(|s| s.1["to"].as_u64());
-                    if let Some(mut next) = dialogs::build(&mut self.s, "animation") {
-                        if let (Some(to), Some(f)) = (to, next.field("order")) {
-                            f.list.sel = Some(to as usize);
-                        }
+                    let next = match to {
+                        Some(to) => dialogs::animation_at(&mut self.s, to as usize),
+                        None => dialogs::build(&mut self.s, "animation"),
+                    };
+                    if let Some(next) = next {
                         self.show(next);
                     }
                 }
@@ -1355,7 +1436,10 @@ impl App {
         }
         match name {
             "open" => self.open(&path),
-            "saveAs" | "pdf" | "png" => self.write(name, &path),
+            "saveAs" | "pdf" | "png" | "template" | "outlineOut" => self.write(name, &path),
+            "outlineIn" => self.take_outline(&path),
+            "album" => self.take_album(&path),
+            "backgroundPicture" => self.take_background(&path),
             "reuse" => match self.s.execute("slide.reuseList", &json!({"path": path})) {
                 Ok(v) => {
                     let title = |s: &Json| format!("{}. {}", s["index"].as_u64().unwrap_or(0) + 1, s["title"].as_str().unwrap_or_default());
@@ -1438,8 +1522,9 @@ fn picked(form: &mut Form, id: &str) {
 /// The button that closes a dialog without doing anything.
 fn last(name: &str) -> usize {
     match name {
-        "replace" | "spelling" | "animation" => 3,
-        "background" | "design" | "headerFooter" | "transition" | "link" | "pictureFormat" | "reuse" | "unsaved" => 2,
+        "replace" | "spelling" | "animation" | "customShows" | "comments" => 3,
+        "guides" | "autocorrect" | "diagramChange" | "background" | "design" | "headerFooter" | "transition" | "link" | "pictureFormat" | "reuse"
+        | "unsaved" => 2,
         "keys" | "about" => 0,
         _ => 1,
     }
@@ -1481,6 +1566,30 @@ mod tests {
         assert_eq!((doc.slide_size.width, doc.slide_size.height), (720.0, 540.0));
         assert_eq!(doc.masters[0].theme.fonts.minor.latin, "Arial");
         assert_eq!(doc.slides[0].title(), "Rapat desa");
+    }
+
+    #[test]
+    fn what_the_file_menus_ask_of_the_engine_is_done() {
+        // One white dot.
+        const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=";
+        let dir = std::env::temp_dir().join(format!("deckcraft-lite-menus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let mut s = Session::new();
+        blank(&mut s).expect("a presentation");
+        s.execute("slide.fromOutline", &json!({"text": "Satu\n\tisi\nDua", "markdown": false})).expect("outline");
+        s.execute("design.background", &json!({"picture": DOT})).expect("background");
+        for (command, params) in
+            [("file.saveTemplate", json!({"path": dir.join("a.potx")})), ("file.export", json!({"path": dir.join("a.rtf"), "format": "rtf"}))]
+        {
+            s.execute(command, &params).expect(command);
+        }
+        assert!(std::fs::read_to_string(dir.join("a.rtf")).expect("written").contains("Dua"));
+        s.execute("file.export", &json!({"path": dir.join("a.png"), "format": "png", "slide": 0})).expect("a picture");
+        let before = s.active().expect("open").doc.slides.len();
+        s.execute("insert.photoAlbum", &json!({"pictures": [{"path": dir.join("a.png")}], "captions": false})).expect("album");
+        let slides = s.active().map_or(0, |d| d.doc.slides.len());
+        std::fs::remove_dir_all(&dir).expect("removed");
+        assert!(slides > before, "the album is added after the slides there were");
     }
 
     #[test]

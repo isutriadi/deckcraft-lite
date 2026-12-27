@@ -21,6 +21,7 @@ mod menu;
 mod panes;
 mod player;
 mod show;
+mod tools;
 mod view;
 mod xwin;
 

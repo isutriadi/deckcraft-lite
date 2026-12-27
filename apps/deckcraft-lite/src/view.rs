@@ -406,6 +406,13 @@ impl Marks {
         self.sites = s.tool.sites.iter().map(|p| view.pixel(*p)).collect();
         let ends = |g: &deckcraft_engine::tools::Guide| if g.vertical { [(g.pos, g.from), (g.pos, g.to)] } else { [(g.from, g.pos), (g.to, g.pos)] };
         self.guides = s.tool.guides.iter().map(|g| ends(g).map(|(x, y)| view.pixel(Point::new(x, y)))).map(|[a, b]| (a, b)).collect();
+        if let Some(st) = s.active() {
+            // The guides placed with View, Guides.
+            let size = st.doc.slide_size;
+            let line =
+                |g: &deckcraft_model::DrawGuide| if g.vertical { [(g.pos, 0.0), (g.pos, size.height)] } else { [(0.0, g.pos), (size.width, g.pos)] };
+            self.guides.extend(st.doc.guides.iter().map(|g| line(g).map(|(x, y)| view.pixel(Point::new(x, y)))).map(|[a, b]| (a, b)));
+        }
     }
 
     /// Marked text or the caret, and marked table cells.
