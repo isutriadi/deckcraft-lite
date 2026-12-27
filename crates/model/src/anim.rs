@@ -248,6 +248,59 @@ pub enum TextBuild {
     ByLetter,
 }
 
+/// The pieces the text of one effect comes in ([`TextSteps`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextPiece {
+    Word,
+    Letter,
+}
+
+/// Animate the words or letters of a text one after another (`p:iterate`). It goes together with a
+/// by-paragraph build: each paragraph then does it on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextSteps {
+    pub by: TextPiece,
+    /// Time between the starts of two pieces, as a share of the effect's duration (0.1 = 10 %).
+    pub gap: f64,
+}
+
+/// The duration that the gap of an effect without one (Appear) is a share of, in milliseconds.
+const INSTANT_MS: u32 = 500;
+
+impl TextSteps {
+    /// Milliseconds between the starts of two pieces of an effect that takes `duration_ms`.
+    pub fn gap_ms(&self, duration_ms: u32) -> f64 {
+        let of = if duration_ms <= 1 { INSTANT_MS } else { duration_ms };
+        if self.gap.is_finite() { self.gap.clamp(0.0, 10.0) * f64::from(of) } else { 0.0 }
+    }
+
+    /// The steps with `ms` milliseconds between the pieces.
+    pub fn with_gap_ms(by: TextPiece, ms: f64, duration_ms: u32) -> Self {
+        let of = if duration_ms <= 1 { INSTANT_MS } else { duration_ms };
+        TextSteps { by, gap: ms / f64::from(of) }
+    }
+}
+
+/// The piece each character of a paragraph belongs to, counted from 0. Spaces go with the piece
+/// before them, and marks that combine with a letter go with it.
+pub fn text_pieces(text: &str, by: TextPiece) -> Vec<usize> {
+    let joins = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{200c}'..='\u{200d}' | '\u{20d0}'..='\u{20ff}' | '\u{fe00}'..='\u{fe0f}');
+    let (mut piece, mut started, mut after_space) = (0, false, true);
+    text.chars()
+        .map(|c| {
+            if c.is_whitespace() {
+                after_space = true;
+            } else if !joins(c) && (after_space || by == TextPiece::Letter) {
+                piece += usize::from(started);
+                started = true;
+                after_space = false;
+            }
+            piece
+        })
+        .collect()
+}
+
 /// Most paragraphs a by-paragraph build animates separately; later ones follow the last of them.
 pub const MAX_BUILD_PARAGRAPHS: usize = 1_000;
 
@@ -304,6 +357,9 @@ pub struct Animation {
     pub repeat: u32,
     pub rewind: bool,
     pub text_build: TextBuild,
+    /// Words or letters one after another instead of the text at once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_steps: Option<TextSteps>,
     /// Paragraph index when the effect animates one paragraph of a text body.
     pub paragraph: Option<u32>,
     /// Motion path in slide-relative units (SVG-like `M 0 0 L 0.25 0 E`).
@@ -339,6 +395,7 @@ impl Default for Animation {
             repeat: 1,
             rewind: false,
             text_build: TextBuild::AsOne,
+            text_steps: None,
             paragraph: None,
             path: None,
             trigger: None,
@@ -353,6 +410,18 @@ impl Default for Animation {
             bounce_end: 0.0,
             auto_reverse: false,
         }
+    }
+}
+
+impl Animation {
+    /// How the words or letters of the text follow each other, if they do.
+    pub fn steps(&self) -> Option<TextSteps> {
+        let by = match self.text_build {
+            TextBuild::ByWord => TextPiece::Word,
+            TextBuild::ByLetter => TextPiece::Letter,
+            _ => return self.text_steps,
+        };
+        Some(self.text_steps.unwrap_or(TextSteps { by, gap: 0.1 }))
     }
 }
 

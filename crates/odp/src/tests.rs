@@ -178,6 +178,23 @@ fn a_show_keeps_its_transitions_and_animations() {
     assert_eq!(b.name, "The \"end\"");
 }
 
+#[test]
+fn words_and_letters_of_a_text_come_back_from_the_open_format() {
+    use deckcraft_model::anim::{TextPiece, TextSteps};
+    let mut p = deck(LayoutType::Blank);
+    let id = add(&mut p, Shape { text_box: true, text: Some(TextBody::from_text("One two")), ..Default::default() });
+    let fade = Animation { shape: id, effect: "fade".into(), duration_ms: 500, ..Default::default() };
+    let steps = Some(TextSteps { by: TextPiece::Letter, gap: 0.2 });
+    slide(&mut p).animations = vec![Animation { text_steps: steps, ..fade.clone() }, fade];
+    // Only what every program writes, without DeckCraft's own data.
+    let bytes = rebuilt(&export(&p).unwrap(), |name, data| (!name.starts_with("deckcraft")).then_some(data));
+    let own = String::from("deckcraft:animations");
+    let bytes =
+        rebuilt(&bytes, |_, data| Some(String::from_utf8(data).map_or_else(|e| e.into_bytes(), |s| s.replace(&own, "deckcraft:other").into_bytes())));
+    let q = import(&bytes).unwrap();
+    assert_eq!(q.slides[0].animations.iter().map(|a| a.text_steps).collect::<Vec<_>>(), [steps, None]);
+}
+
 /// A file as another program writes it, with none of DeckCraft's own data.
 fn foreign(page: &str) -> Vec<u8> {
     let ns = concat!(

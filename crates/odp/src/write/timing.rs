@@ -1,6 +1,6 @@
 //! Transitions and animations, in SMIL's terms.
 
-use deckcraft_model::anim::{AnimClass, AnimStart, Animation, Transition};
+use deckcraft_model::anim::{AnimClass, AnimStart, Animation, TextPiece, Transition};
 use deckcraft_model::{ShapeId, Slide, find_shape};
 
 use super::{Out, Props, num};
@@ -124,10 +124,16 @@ impl Out<'_> {
             AnimStart::WithPrevious => "with-previous",
             AnimStart::AfterPrevious => "after-previous",
         };
+        // The words or letters of a text are a container of its own kind.
+        let steps = a.steps();
         self.w
-            .tag("anim:par")
+            .tag(if steps.is_some() { "anim:iterate" } else { "anim:par" })
             .attr("smil:begin", secs(a.delay_ms))
             .attr("smil:fill", "hold")
+            .attr_opt("smil:targetElement", steps.map(|_| format!("s{}", a.shape)))
+            .attr_opt("anim:sub-item", steps.map(|_| "text"))
+            .attr_opt("anim:iterate-type", steps.map(|s| if s.by == TextPiece::Word { "by-word" } else { "by-letter" }))
+            .attr_opt("anim:iterate-interval", steps.map(|s| format!("{}s", num(s.gap_ms(a.duration_ms) / 1000.0))))
             .attr("presentation:node-type", start)
             .attr("presentation:preset-class", if out { "exit" } else { "entrance" })
             .attr("presentation:preset-id", preset)

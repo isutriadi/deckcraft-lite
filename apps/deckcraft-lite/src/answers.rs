@@ -6,8 +6,8 @@ use serde_json::{Value as Json, json};
 
 use crate::colors::rgb;
 use crate::dialogs::{
-    ACTIONS, ALIGNS, ANCHORS, BORDERS, BUILDS, CHARTS, DASHES, DIAGRAMS, EDGES, EFFECTS, FITS, HEADS, LEGENDS, NUMBERINGS, PAGES, PT_PER_CM, SHAPES,
-    SLOTS, SPEEDS, STARTS, TRANSITIONS, dates, series, value_of,
+    ACTIONS, ALIGNS, ANCHORS, BORDERS, BUILDS, CHARTS, DASHES, DIAGRAMS, DIRECTED, DIRECTIONS, EDGES, EFFECTS, FITS, HEADS, LEGENDS, LETTERS,
+    NUMBERINGS, PACES, PAGES, PT_PER_CM, SHAPES, SLOTS, SPEEDS, STARTS, TRANSITIONS, dates, series, value_of,
 };
 use crate::form::Form;
 use crate::lang::{fill, tr};
@@ -439,14 +439,35 @@ fn animation(s: &Session, f: &Form, button: usize) -> Steps {
         return if f.changed("effect") { vec![("animation.remove", json!({}))] } else { Vec::new() };
     }
     let mut steps = Steps::new();
-    if f.changed("effect") {
-        steps.push(("animation.set", json!({"effect": effect, "class": if effect == "appear" { "entrance" } else { "exit" }})));
+    // A new effect starts out plain, so what the dialog shows is set again.
+    let new = f.changed("effect");
+    let (effect, way) = effect.split_once(':').unwrap_or((effect, ""));
+    if new {
+        let class = deckcraft_model::anim::ANIMATIONS.iter().find(|a| a.0 == effect).map_or("entrance", |a| a.2.xml());
+        let mut p = json!({"effect": effect, "class": class});
+        if !way.is_empty() {
+            p["option"] = json!(way);
+        }
+        steps.push(("animation.set", p));
     }
     if f.changed("start") {
         steps.push(("animation.timing", json!({"start": value_of(&STARTS, &f.get("start"))})));
     }
-    if f.changed("build") {
+    if new || f.changed("speed") {
+        // An effect that takes no time keeps taking none.
+        let time = value_of(&PACES, &f.get("speed")).and_then(|v| v.parse::<u32>().ok());
+        if let Some(time) = time.filter(|_| f.changed("speed") || !matches!(effect, "appear" | "disappear")) {
+            steps.push(("animation.timing", json!({"duration": time})));
+        }
+    }
+    if DIRECTED.contains(&effect) && (new || f.changed("direction")) {
+        steps.push(("animation.options", json!({"option": value_of(&DIRECTIONS, &f.get("direction"))})));
+    }
+    if new || f.changed("build") {
         steps.push(("animation.options", json!({"textBuild": value_of(&BUILDS, &f.get("build"))})));
+    }
+    if new || f.changed("letters") {
+        steps.push(("animation.options", json!({"textSteps": value_of(&LETTERS, &f.get("letters"))})));
     }
     steps
 }

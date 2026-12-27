@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use craft_xml::El;
 use deckcraft_model::ShapeId;
-use deckcraft_model::anim::{AnimClass, AnimStart, Animation, Transition};
+use deckcraft_model::anim::{AnimClass, AnimStart, Animation, TextPiece, TextSteps, Transition};
 
 use super::look::own_value;
 use super::styles::Chain;
@@ -82,7 +82,15 @@ pub(super) fn animations(page: &El, ids: &HashMap<String, ShapeId>) -> Vec<Anima
     else {
         return vec![];
     };
-    main.find_all("anim:par").filter(|p| p.has_attr("presentation:preset-class")).take(MAX).filter_map(|p| effect(p, ids)).collect()
+    let mut found = Vec::new();
+    effects(main, &mut found, 0);
+    found.into_iter().take(MAX).filter_map(|p| effect(p, ids)).collect()
+}
+
+fn effects<'a>(e: &'a El, out: &mut Vec<&'a El>, depth: usize) {
+    for c in e.elements().filter(|_| depth < 64) {
+        if c.has_attr("presentation:preset-class") { out.push(c) } else { effects(c, out, depth + 1) }
+    }
 }
 
 fn effect(p: &El, ids: &HashMap<String, ShapeId>) -> Option<Animation> {
@@ -113,8 +121,15 @@ fn effect(p: &El, ids: &HashMap<String, ShapeId>) -> Option<Animation> {
         (true, e) => format!("{e}Out"),
     };
     let long = p.elements().filter(|e| e.name != "anim:set").filter_map(|e| millis(e.attr("smil:dur")?)).max().unwrap_or(0);
+    let by = match p.attr("anim:iterate-type") {
+        Some("by-word") => Some(TextPiece::Word),
+        Some("by-letter") => Some(TextPiece::Letter),
+        _ => None,
+    };
+    let gap = p.attr("anim:iterate-interval").and_then(millis).unwrap_or(0);
     Some(Animation {
         shape,
+        text_steps: by.map(|by| TextSteps::with_gap_ms(by, f64::from(gap), long)),
         class: if exit { AnimClass::Exit } else { AnimClass::Entrance },
         effect: name,
         option: option.into(),

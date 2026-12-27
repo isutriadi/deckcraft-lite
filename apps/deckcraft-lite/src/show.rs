@@ -1,5 +1,5 @@
-//! The slide show on the whole screen. Effects of the file's animations appear at once, in their
-//! order; the next picture is drawn while the current one is looked at.
+//! The slide show on the whole screen. The next picture, and the pieces of the next animation, are
+//! drawn while the current picture is looked at.
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ use crate::canvas::{Canvas, LIGHT, R};
 use crate::effects::{Effect, WHOLE, effect, parts};
 use crate::form;
 use crate::lang::{fill, tr};
+use crate::player::{Cue, Play, cue};
 use crate::view::pixels;
 use crate::xwin::Stage;
 
@@ -48,15 +49,25 @@ pub(crate) struct Show {
     pointer: Option<(i16, i16)>,
     arrow: bool,
     placed: Option<(usize, Placed)>,
+    /// The next step to move, drawn ahead. Without a play it ends at once.
+    ready: Option<(Look, Cue, Option<Play>)>,
+    playing: Option<Playing>,
     /// A link that could not be opened.
     trouble: Option<String>,
+}
+
+struct Playing {
+    play: Play,
+    since: Instant,
+    /// When the next frame is due.
+    next: Instant,
 }
 
 fn look(state: &ShowState) -> Look {
     if state.ended { Look::End } else { Look::Slide { slide: state.slide, step: state.step, stamps: state.trigger_stamps() } }
 }
 
-fn shape_state(tl: &Timeline, id: ShapeId, state: &ShowState) -> ShapeState {
+pub(crate) fn shape_state(tl: &Timeline, id: ShapeId, state: &ShowState) -> ShapeState {
     let (plays, stamps) = (state.trigger_plays(), state.trigger_stamps());
     let at = |para| tl.state_ordered(id, para, state.step, 0.0, &plays, &stamps);
     let paras = tl.paragraph_targets(id).into_iter().map(|p| (p, at(Some(p)).into())).collect();
@@ -64,14 +75,14 @@ fn shape_state(tl: &Timeline, id: ShapeId, state: &ShowState) -> ShapeState {
 }
 
 /// How large and where the slide is on a screen.
-fn place(doc: &Presentation, w: i32, h: i32) -> (f64, R) {
+pub(crate) fn place(doc: &Presentation, w: i32, h: i32) -> (f64, R) {
     let size = doc.slide_size;
     let scale = (f64::from(w) / size.width.max(1.0)).min(f64::from(h) / size.height.max(1.0));
     let (sw, sh) = (((size.width * scale).round() as i32).clamp(1, w), ((size.height * scale).round() as i32).clamp(1, h));
     (scale, R::new((w - sw) / 2, (h - sh) / 2, sw, sh))
 }
 
-/// Finish what plays: nothing moves on its own here.
+/// Finish what plays.
 fn settle(state: &mut ShowState, doc: &Presentation) {
     state.step_done(doc);
     if state.trigger_playing() {
@@ -81,50 +92,86 @@ fn settle(state: &mut ShowState, doc: &Presentation) {
     }
 }
 
+/// The step that `state` has started and that moves. One that does not is finished.
+fn moving(state: &mut ShowState, doc: &Presentation) -> Option<Cue> {
+    let found = (state.playing || state.trigger_playing()).then(|| cue(state, &ShowState::timeline(doc, state.slide))).flatten();
+    if found.is_none() {
+        settle(state, doc);
+    }
+    found
+}
+
+/// The slide of `state` on a screen of size `(w, h)`, without the shapes in `skip`.
+pub(crate) fn picture(doc: &Presentation, state: &ShowState, (w, h): (i32, i32), skip: &[ShapeId]) -> Vec<u32> {
+    let (scale, r) = place(doc, w, h);
+    let animated = !doc.show.without_animation;
+    let tl = ShowState::timeline(doc, state.slide);
+    let shape = |id: ShapeId| shape_state(&tl, id, state);
+    let opts =
+        RenderOpts { scale, size: Some((r.w as u32, r.h as u32)), state: if animated { Some(&shape) } else { None }, skip, ..RenderOpts::default() };
+    let image = deckcraft_render::render_slide(doc, state.slide, &opts);
+    let mut px = vec![0; (w * h) as usize];
+    let mut from = pixels(&image);
+    for y in r.y..r.bottom() {
+        let at = (y * w + r.x) as usize;
+        if let Some(row) = px.get_mut(at..at + r.w as usize) {
+            row.iter_mut().zip(&mut from).for_each(|(to, p)| *to = p);
+        }
+    }
+    px
+}
+
 impl Show {
     fn picture(&self, state: &ShowState) -> Vec<u32> {
         let (w, h) = (self.stage.w, self.stage.h);
-        if state.ended {
-            let mut c = Canvas::new(w, h);
-            c.fill(c.bounds(), 0);
-            let text = tr("End of slide show. Click to exit.");
-            let x = (w - c.width(text, false)) / 2;
-            c.text(x, 8, text, LIGHT);
-            return c.px;
+        if !state.ended {
+            return picture(&self.doc, state, (w, h), &[]);
         }
-        let (scale, r) = place(&self.doc, w, h);
-        let animated = !self.doc.show.without_animation;
-        let tl = ShowState::timeline(&self.doc, state.slide);
-        let shape = |id: ShapeId| shape_state(&tl, id, state);
-        let opts =
-            RenderOpts { scale, size: Some((r.w as u32, r.h as u32)), state: if animated { Some(&shape) } else { None }, ..RenderOpts::default() };
-        let image = deckcraft_render::render_slide(&self.doc, state.slide, &opts);
-        let mut px = vec![0; (w * h) as usize];
-        let mut from = pixels(&image);
-        for y in r.y..r.bottom() {
-            let at = (y * w + r.x) as usize;
-            if let Some(row) = px.get_mut(at..at + r.w as usize) {
-                row.iter_mut().zip(&mut from).for_each(|(to, p)| *to = p);
-            }
-        }
-        px
+        let mut c = Canvas::new(w, h);
+        c.fill(c.bounds(), 0);
+        let text = tr("End of slide show. Click to exit.");
+        let x = (w - c.width(text, false)) / 2;
+        c.text(x, 8, text, LIGHT);
+        c.px
     }
 
-    /// The state a click leads to.
-    fn after(&self) -> ShowState {
-        let mut next = self.state.clone();
-        next.next(&self.doc);
-        settle(&mut next, &self.doc);
-        next
+    /// What a click leads to: the state as it starts, with the step that moves then, and as it is
+    /// next looked at.
+    fn after(&self) -> (ShowState, Option<Cue>, ShowState) {
+        let mut start = self.state.clone();
+        let action = start.next(&self.doc);
+        let cue = moving(&mut start, &self.doc);
+        let mut next = start.clone();
+        if !matches!(action, ShowAction::Slide(_)) {
+            settle(&mut next, &self.doc);
+        }
+        (start, cue, next)
+    }
+
+    fn placed(&mut self, slide: usize) -> &Placed {
+        let kept = self.placed.take().filter(|p| p.0 == slide);
+        &self.placed.insert(kept.unwrap_or_else(|| (slide, deckcraft_render::place_slide(&self.doc, slide)))).1
+    }
+
+    fn has_ready(&self, state: &ShowState, cue: Cue) -> bool {
+        self.ready.as_ref().is_some_and(|r| r.1 == cue && r.0 == look(state))
+    }
+
+    /// Draw the pieces of a step.
+    fn get_ready(&mut self, state: &ShowState, cue: Cue) {
+        if !self.has_ready(state, cue) {
+            self.ready = None;
+            let (doc, size) = (self.doc.clone(), (self.stage.w, self.stage.h));
+            let play = Play::new(&doc, self.placed(state.slide), size, state, cue);
+            self.ready = Some((look(state), cue, play));
+        }
     }
 
     /// The shapes under the pointer and which of all shapes can be seen.
     fn hits(&mut self, x: i32, y: i32) -> (Vec<HitShape>, Vec<ShapeId>) {
         let slide = self.state.slide;
-        let placed = match self.placed.take() {
-            Some(p) if p.0 == slide => p,
-            _ => (slide, deckcraft_render::place_slide(&self.doc, slide)),
-        };
+        self.placed(slide);
+        let Some((_, placed)) = &self.placed else { return Default::default() };
         let (scale, r) = place(&self.doc, self.stage.w, self.stage.h);
         let at = deckcraft_geom::Point::new(f64::from(x - r.x) / scale, f64::from(y - r.y) / scale);
         let tl = ShowState::timeline(&self.doc, slide);
@@ -133,16 +180,14 @@ impl Show {
             let s: AnimState = tl.state_ordered(id, None, self.state.step, 0.0, &plays, &stamps);
             self.doc.show.without_animation || s.visible && s.opacity > 0.0
         };
-        let shapes = placed.1.shapes.iter().map(|s| HitShape {
+        let shapes = placed.shapes.iter().map(|s| HitShape {
             id: s.id,
             parent: s.parent,
             is_group: s.is_group,
             link: s.link.as_ref().map(|l| l.action.clone()),
             under_pointer: s.rect.contains(at),
         });
-        let out = (shapes.collect(), placed.1.shapes.iter().map(|s| s.id).filter(|id| seen(*id)).collect());
-        self.placed = Some(placed);
-        out
+        (shapes.collect(), placed.shapes.iter().map(|s| s.id).filter(|id| seen(*id)).collect())
     }
 
     /// What a click does.
@@ -181,6 +226,9 @@ impl Show {
 
     /// Time until the slide goes on by itself.
     fn left(&self) -> Option<Duration> {
+        if let Some(p) = &self.playing {
+            return Some(p.next.saturating_duration_since(Instant::now()));
+        }
         let after = self.state.advance_after(&self.doc).filter(|_| !self.blank)?;
         Some(Duration::try_from_secs_f64(after).ok()?.saturating_sub(self.since.elapsed()))
     }
@@ -221,11 +269,14 @@ impl App {
             pointer: None,
             arrow: false,
             placed: None,
+            ready: None,
+            playing: None,
             trouble: None,
         };
-        settle(&mut show.state, &show.doc);
+        let cue = moving(&mut show.state, &show.doc);
         self.show = Some(show);
-        self.bring(Effect::Cut, TIMES.0)
+        self.bring(Effect::Cut, TIMES.0)?;
+        self.play(cue)
     }
 
     fn stop_show(&mut self) -> Result<()> {
@@ -285,7 +336,11 @@ impl App {
             return self.stop_show();
         }
         let Some(show) = &mut self.show else { return Ok(()) };
-        settle(&mut show.state, &show.doc);
+        show.playing = None;
+        let cue = moving(&mut show.state, &show.doc);
+        if cue.is_some() && !matches!(action, ShowAction::Slide(_)) {
+            return self.play(cue);
+        }
         let (mut kind, mut time) = (Effect::Cut, TIMES.0);
         if let ShowAction::Slide(to) = action {
             show.last = Some(from);
@@ -296,7 +351,54 @@ impl App {
                 time = u64::from(t.duration_ms).clamp(TIMES.0, TIMES.1);
             }
         }
-        self.bring(kind, time)
+        self.bring(kind, time)?;
+        self.play(cue)
+    }
+
+    /// Start the step that `cue` names.
+    fn play(&mut self, cue: Option<Cue>) -> Result<()> {
+        let (Some(show), Some(cue)) = (&mut self.show, cue) else { return Ok(()) };
+        let state = show.state.clone();
+        show.get_ready(&state, cue);
+        match show.ready.take().and_then(|r| r.2) {
+            Some(play) => {
+                let now = Instant::now();
+                show.playing = Some(Playing { play, since: now, next: now });
+                Ok(())
+            }
+            None => self.end_step(),
+        }
+    }
+
+    /// End the step that plays.
+    fn end_step(&mut self) -> Result<()> {
+        let Some(show) = &mut self.show else { return Ok(()) };
+        show.playing = None;
+        settle(&mut show.state, &show.doc);
+        self.bring(Effect::Cut, TIMES.0)
+    }
+
+    /// Show the next frame of the step that plays.
+    fn play_on(&mut self) -> Result<()> {
+        let Some(Show { stage, state, doc, playing: Some(p), .. }) = &mut self.show else { return Ok(()) };
+        let now = Instant::now();
+        let t = (now - p.since).as_secs_f64();
+        // A step that goes on until a click does not hold up a show that runs by itself.
+        if t >= p.play.seconds && (!p.play.endless || state.advance_after(doc).is_some()) {
+            return self.end_step();
+        }
+        p.next = now + FRAME;
+        let (screen, boxes) = p.play.frame(t);
+        self.win.show_boxes(stage, screen, &boxes)
+    }
+
+    /// A step that goes on until the next click has nothing left to finish: that click goes further.
+    fn end_endless(&mut self) {
+        if let Some(show) = &mut self.show
+            && show.playing.take_if(|p| p.play.endless && p.since.elapsed().as_secs_f64() >= p.play.seconds).is_some()
+        {
+            settle(&mut show.state, &show.doc);
+        }
     }
 
     fn show_step(&mut self, step: impl FnOnce(&mut ShowState, &Presentation) -> ShowAction) -> Result<()> {
@@ -318,6 +420,10 @@ impl App {
             // Any key brings the slide back.
             return self.bring(Effect::Cut, TIMES.0);
         }
+        if matches!(base, form::RIGHT | form::DOWN | form::PAGE_DOWN | form::ENTER | form::PAD_ENTER | 0x20 | 0x6e) {
+            self.end_endless();
+        }
+        let Some(show) = &mut self.show else { return Ok(()) };
         match base {
             form::ESCAPE | 0x2d => self.stop_show(),
             form::ENTER | form::PAD_ENTER if number > 0 => self.show_step(|s, doc| s.goto(doc, number - 1)),
@@ -326,6 +432,8 @@ impl App {
             form::HOME => self.show_step(|s, doc| s.first_index(doc).map_or(ShowAction::None, |i| s.goto(doc, i))),
             form::END => self.show_step(|s, doc| s.last_index(doc).map_or(ShowAction::None, |i| s.goto(doc, i))),
             0x62 | 0x2e | 0x77 | 0x2c => {
+                show.playing = None;
+                settle(&mut show.state, &show.doc);
                 show.blank = true;
                 self.win.blank_stage(&show.stage, matches!(base, 0x77 | 0x2c))
             }
@@ -338,7 +446,12 @@ impl App {
         if show.blank {
             return self.bring(Effect::Cut, TIMES.0);
         }
+        if matches!(b.detail, 1 | 5) {
+            self.end_endless();
+        }
+        let Some(show) = &mut self.show else { return Ok(()) };
         match b.detail {
+            1 if show.playing.is_some() && show.state.trigger_playing() => self.end_step(),
             1 => {
                 let from = show.state.slide;
                 match show.click(b.event_x.into(), b.event_y.into()) {
@@ -365,7 +478,14 @@ impl App {
     pub(crate) fn show_expose(&self) -> Result<()> {
         let Some(show) = &self.show else { return Ok(()) };
         self.win.focus_stage(&show.stage)?;
-        if show.blank { Ok(()) } else { self.win.repaint_stage(&show.stage) }
+        match &show.playing {
+            _ if show.blank => Ok(()),
+            Some(p) => {
+                let (screen, all) = p.play.whole();
+                self.win.show_boxes(&show.stage, screen, &[all])
+            }
+            None => self.win.repaint_stage(&show.stage),
+        }
     }
 
     pub(crate) fn on_stage(&self, window: u32) -> bool {
@@ -377,11 +497,19 @@ impl App {
         self.show.as_ref().and_then(Show::left)
     }
 
-    /// Between events: draw the next picture, and go on when the slide's time is over.
+    /// Between events: draw the next frame or picture, and go on when the slide's time is over.
     pub(crate) fn show_idle(&mut self) -> Result<()> {
+        if self.show.as_ref().is_some_and(|s| s.playing.is_some()) {
+            return self.play_on();
+        }
         if let Some(mut show) = self.show.take() {
-            let next = show.after();
+            let (start, cue, next) = show.after();
+            let waits = show.ahead.as_ref() != Some(&look(&next));
             let done = self.prepare(&mut show, &next);
+            if let Some(cue) = cue.filter(|_| !waits) {
+                // One picture at a time, so that a click need not wait for both.
+                show.get_ready(&start, cue);
+            }
             self.show = Some(show);
             done?;
         }
@@ -390,6 +518,9 @@ impl App {
 
     /// The next picture is not ready yet.
     pub(crate) fn show_busy(&self) -> bool {
-        self.show.as_ref().is_some_and(|s| s.ahead != Some(look(&s.after())))
+        self.show.as_ref().filter(|s| s.playing.is_none()).is_some_and(|s| {
+            let (start, cue, next) = s.after();
+            s.ahead != Some(look(&next)) || cue.is_some_and(|cue| !s.has_ready(&start, cue))
+        })
     }
 }

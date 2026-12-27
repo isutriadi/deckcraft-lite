@@ -1612,6 +1612,8 @@ fn animation_from(a: cp_anim::Animation) -> dm_anim::Animation {
         repeat: a.repeat,
         rewind: a.rewind,
         text_build: text_build_from(a.text_build),
+        // The shared reader leaves it out: see `text_steps.rs`.
+        text_steps: None,
         paragraph: a.paragraph,
         path: a.path,
         trigger: a.trigger.map(shape_id_from),

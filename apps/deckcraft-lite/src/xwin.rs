@@ -243,6 +243,16 @@ impl Window {
         Ok(())
     }
 
+    /// Send boxes of a picture as large as the screen to it.
+    pub fn show_boxes(&self, stage: &Stage, pixels: &[u32], boxes: &[R]) -> Result<()> {
+        for r in boxes {
+            self.send(stage.win, (pixels, stage.w), *r, (r.x, r.y))?;
+        }
+        // Wait until the server has drawn it, so that it does not fall behind.
+        self.conn.get_input_focus()?.reply()?;
+        Ok(())
+    }
+
     /// The next picture is on the screen now.
     pub fn turn(&self, stage: &mut Stage) -> Result<()> {
         std::mem::swap(&mut stage.shown, &mut stage.ahead);
