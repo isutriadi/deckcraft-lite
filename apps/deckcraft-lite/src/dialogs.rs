@@ -178,6 +178,8 @@ pub(crate) const PACES: [(&str, &str); 5] = [("Very Slow", "5000"), ("Slow", "30
 /// Where an effect comes from or goes to, for the effects in [`DIRECTED`].
 pub(crate) const DIRECTIONS: [(&str, &str); 4] = [("From Bottom", "b"), ("From Left", "l"), ("From Top", "t"), ("From Right", "r")];
 pub(crate) const DIRECTED: [&str; 6] = ["fly", "flyOut", "wipe", "wipeOut", "peek", "peekOut"];
+pub(crate) const REPEATS: [(&str, &str); 6] =
+    [("Once", "1"), ("Twice", "2"), ("3 times", "3"), ("5 times", "5"), ("10 times", "10"), ("Until next click", "4294967295")];
 /// What of a text takes the effect one after another.
 pub(crate) const LETTERS: [(&str, &str); 3] = [("All at Once", "none"), ("Word by Word", "word"), ("Letter by Letter", "letter")];
 pub(crate) const STARTS: [(&str, &str); 3] = [("On Click", "onClick"), ("With Previous", "withPrevious"), ("After Previous", "afterPrevious")];
@@ -395,7 +397,9 @@ pub(crate) fn needs(name: &str) -> &'static str {
     match name {
         "tableFormat" | "merge" => "Select a table first",
         "chartType" | "chartData" | "chartOptions" => "Select a chart first",
-        "pictureFormat" => "Select a picture first",
+        "pictureFormat" | "pictureStyle" => "Select a picture first",
+        "diagramChange" => "Select a diagram or a list first",
+        "placeholder" => "Select a layout in Slide Master view first",
         "shape" | "size" | "animation" | "action" | "align" | "changeShape" => "Select an object first",
         _ => "This needs the desktop version of DeckCraft",
     }
@@ -407,6 +411,7 @@ pub(crate) fn build(s: &mut Session, name: &str) -> Option<Form> {
         .or_else(|| text_form(s, name))
         .or_else(|| object_form(s, name))
         .or_else(|| show_form(s, name))
+        .or_else(|| crate::tools::build(s, name))
 }
 
 fn slide_form(s: &mut Session, name: &str) -> Option<Form> {
@@ -770,7 +775,7 @@ fn object_form(s: &mut Session, name: &str) -> Option<Form> {
             let ShapeKind::Chart(chart) = &shape.kind else { return None };
             chart_form(chart, name)?
         }
-        "animation" => animation_form(d, shape),
+        "animation" => animation_form(d, shape, None),
         "action" => action_form(d, shape),
         _ => return None,
     })
@@ -828,10 +833,19 @@ pub(crate) fn series(f: &Form) -> Result<Vec<Series>, String> {
     if out.is_empty() { Err(tr("A chart needs a series").to_owned()) } else { Ok(out) }
 }
 
-fn animation_form(d: &deckcraft_engine::DocState, shape: &Shape) -> Form {
+/// The animation dialog about one line of the slide's order.
+pub(crate) fn animation_at(s: &mut Session, index: usize) -> Option<Form> {
+    let shape = chosen(s)?;
+    Some(animation_form(s.active()?, shape, Some(index)))
+}
+
+/// Edit the animation at `at`, or else the first one of the object.
+fn animation_form(d: &deckcraft_engine::DocState, shape: &Shape, at: Option<usize>) -> Form {
     let slide = d.current_slide();
     let all = slide.map(|s| s.animations.as_slice()).unwrap_or_default();
-    let mine = all.iter().find(|a| a.shape == shape.id);
+    let at = at.filter(|i| *i < all.len()).or_else(|| all.iter().position(|a| a.shape == shape.id));
+    let mine = at.and_then(|i| all.get(i));
+    let edited = mine.map_or(shape.id, |a| a.shape);
     let name_of_shape = |id| d.shape(id).map(|s| s.name.clone()).unwrap_or_default();
     let named = |a: &deckcraft_model::Animation| {
         let with_way = format!("{}:{}", a.effect, a.option);
@@ -845,7 +859,6 @@ fn animation_form(d: &deckcraft_engine::DocState, shape: &Shape) -> Form {
         name => name,
     };
     let items = all.iter().enumerate().map(|(i, a)| format!("{}. {} ({})", i + 1, name_of_shape(a.shape), tr(kind(a))));
-    let at = all.iter().position(|a| a.shape == shape.id);
     let effect = mine.map_or("No Effect", named);
     let start = mine.and_then(|a| serde_json::to_value(a.start).ok()).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "onClick".into());
     let build = mine.is_some_and(|a| a.text_build == deckcraft_model::anim::TextBuild::ByParagraph || a.paragraph.is_some());
@@ -857,15 +870,22 @@ fn animation_form(d: &deckcraft_engine::DocState, shape: &Shape) -> Form {
         Some(TextPiece::Letter) => "letter",
         None => "none",
     };
+    let delay = mine.map_or(0.0, |a| f64::from(a.delay_ms) / 1000.0);
+    let repeat = mine.map_or(1, |a| a.repeat.max(1)).to_string();
     let fields = vec![
+        Field::hidden("index", &at.map_or_else(String::new, |i| i.to_string())),
+        Field::hidden("shape", &edited.0.to_string()),
         Field::choice("effect", "Effect", names(&EFFECTS), effect),
         pick("direction", "Direction", &DIRECTIONS, way),
         pick("speed", "Speed", &PACES, &pace),
         pick("start", "Start", &STARTS, &start),
         pick("build", "Text", &BUILDS, if build { "byParagraph" } else { "asOne" }),
         pick("letters", "Letters", &LETTERS, letters),
+        Field::number("delay", "Delay (s)", delay).half(),
+        pick("repeat", "Repeat", &REPEATS, &repeat).half(),
+        Field::check("add", "Add as another effect", false),
         Field::note(tr("Order on this slide:")),
-        Field::list("order", items.collect(), at, 5),
+        Field::list("order", items.collect(), at, 3),
     ];
     Form::new("animation", "Custom Animation", fields, &["OK", "Earlier", "Later", "Cancel"])
 }
@@ -1039,6 +1059,11 @@ mod tests {
         "chartType",
     ];
 
+    const DOT: [u8; 68] = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68,
+        65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3, 253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
     /// A presentation with an object selected.
     fn session(object: &str) -> Session {
         let mut s = Session::new();
@@ -1047,9 +1072,15 @@ mod tests {
         let (id, params) = match object {
             "table" => ("insert.table", json!({"rows": 2, "cols": 3})),
             "chart" => ("insert.chart", json!({"kind": "column"})),
+            // One white dot.
+            "picture" => ("insert.picture", json!({"data": crate::tools::base64(&DOT)})),
             _ => ("shape.insert", json!({"preset": "rect", "rect": [10, 10, 200, 100]})),
         };
         s.execute(id, &params).expect("an object");
+        if object == "layout" {
+            s.execute("view.slideMaster", &json!({})).expect("the master");
+            s.execute("master.insertLayout", &json!({})).expect("a layout");
+        }
         if object == "shape" {
             s.type_text("Isi").expect("text");
             s.execute("text.exit", &json!({})).expect("done");
@@ -1060,6 +1091,8 @@ mod tests {
     fn needed(name: &str) -> &'static str {
         match name {
             "tableFormat" => "table",
+            "pictureStyle" => "picture",
+            "placeholder" => "layout",
             _ if name.starts_with("chart") => "chart",
             _ => "shape",
         }
@@ -1079,10 +1112,12 @@ mod tests {
         let filled = |name: &str| match name {
             "link" => vec![("url", "https://example.com/")],
             "decorText" => vec![("text", "Maju bersama")],
+            "comment" => vec![("text", "Periksa angka")],
+            "customShows" => vec![("name", "Singkat"), ("slides", "1")],
             _ => vec![],
         };
         let handled = ["design", "print", "shapes", "find", "replace", "keys", "about"];
-        let all = DIALOGS.iter().chain(&OBJECT).chain(&["chartData", "chartOptions"]).copied();
+        let all = DIALOGS.iter().chain(&OBJECT).chain(&crate::tools::DIALOGS).chain(&["chartData", "chartOptions"]).copied();
         let mut wrong = Vec::new();
         for name in all.filter(|n| !handled.contains(n)) {
             let mut s = session(needed(name));
@@ -1125,6 +1160,36 @@ mod tests {
     }
 
     #[test]
+    fn an_object_takes_several_effects_and_each_is_edited_alone() {
+        let mut s = session("shape");
+        let apply = |s: &mut Session, f: &Form| {
+            let steps = submit(s, f, 0).expect("an answer");
+            execute(s, &steps).expect("done");
+        };
+        let effects = |s: &Session| s.active().and_then(|d| d.current_slide()).expect("a slide").animations.clone();
+        let mut f = form(&mut s, "animation");
+        set(&mut f, "effect", "Fade In");
+        apply(&mut s, &f);
+        let mut f = form(&mut s, "animation");
+        set(&mut f, "add", "true");
+        set(&mut f, "delay", "2");
+        apply(&mut s, &f);
+        assert_eq!(effects(&s).len(), 2);
+        let before = effects(&s);
+        let mut f = super::animation_at(&mut s, 0).expect("the first");
+        set(&mut f, "effect", "Appear");
+        set(&mut f, "repeat", "Twice");
+        apply(&mut s, &f);
+        let after = effects(&s);
+        assert_eq!((after.len(), after[1].delay_ms), (2, before[1].delay_ms), "the other effect is left alone");
+        assert!(after[0].effect != before[0].effect && after[0].repeat > before[0].repeat);
+        let mut f = super::animation_at(&mut s, 1).expect("the second");
+        set(&mut f, "effect", "No Effect");
+        apply(&mut s, &f);
+        assert_eq!(effects(&s).len(), 1);
+    }
+
+    #[test]
     fn a_chart_or_table_goes_where_the_layout_has_room() {
         for name in ["chart", "table"] {
             for layout in ["Title and Content", "Title Only"] {
@@ -1149,7 +1214,7 @@ mod tests {
         let words = crate::lang::tests::indonesian();
         let canvas = Canvas::new(1, 1);
         let mut forms: Vec<Form> = Vec::new();
-        for name in DIALOGS.iter().chain(&OBJECT).chain(&["chartData", "chartOptions"]) {
+        for name in DIALOGS.iter().chain(&OBJECT).chain(&crate::tools::DIALOGS).chain(&["chartData", "chartOptions"]) {
             forms.push(form(&mut session(needed(name)), name));
         }
         forms.push(reuse(Vec::new()));
@@ -1166,6 +1231,16 @@ mod tests {
                     }
                     _ => {}
                 }
+            }
+        }
+        wrong.sort();
+        wrong.dedup();
+        // The smallest screen of a Pi.
+        let screen = crate::canvas::R::new(0, 0, 800, 480);
+        for form in &mut forms {
+            form.place(screen);
+            if form.r.h > screen.h {
+                wrong.push(format!("{}: {} high", form.name, form.r.h));
             }
         }
         wrong.sort();

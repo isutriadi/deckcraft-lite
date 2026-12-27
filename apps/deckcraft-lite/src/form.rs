@@ -267,6 +267,7 @@ impl Field {
     pub fn put(&mut self, value: &str) {
         match self.kind {
             Kind::List | Kind::Palette => self.list.sel = self.list.items.iter().position(|i| i == value),
+            Kind::Check(_) => self.kind = Kind::Check(value == "true"),
             _ => self.set(value.to_owned()),
         }
     }
@@ -410,6 +411,11 @@ impl Form {
 
     pub fn get(&self, id: &str) -> String {
         self.fields.iter().find(|f| f.id == id).map(Field::value).unwrap_or_default()
+    }
+
+    /// The position chosen in a list, if one is.
+    pub fn field_sel(&self, id: &str) -> Option<usize> {
+        self.fields.iter().find(|f| f.id == id).and_then(|f| f.list.sel)
     }
 
     /// The position chosen in a list.

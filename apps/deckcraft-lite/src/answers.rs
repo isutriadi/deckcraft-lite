@@ -7,7 +7,7 @@ use serde_json::{Value as Json, json};
 use crate::colors::rgb;
 use crate::dialogs::{
     ACTIONS, ALIGNS, ANCHORS, BORDERS, BUILDS, CHARTS, DASHES, DIAGRAMS, DIRECTED, DIRECTIONS, EDGES, EFFECTS, FITS, HEADS, LEGENDS, LETTERS,
-    NUMBERINGS, PACES, PAGES, PT_PER_CM, SHAPES, SLOTS, SPEEDS, STARTS, TRANSITIONS, dates, series, value_of,
+    NUMBERINGS, PACES, PAGES, PT_PER_CM, REPEATS, SHAPES, SLOTS, SPEEDS, STARTS, TRANSITIONS, dates, series, value_of,
 };
 use crate::form::Form;
 use crate::lang::{fill, tr};
@@ -58,6 +58,9 @@ fn given(p: &Json) -> bool {
 }
 
 pub(crate) fn submit(s: &Session, f: &Form, button: usize) -> Answer {
+    if let Some(answer) = crate::tools::submit(s, f, button) {
+        return answer;
+    }
     match f.name {
         "newSlide" => Ok(vec![("slide.new", json!({"layout": f.get("layout")}))]),
         "layout" => Ok(vec![("slide.layout", json!({"layout": f.get("layout")}))]),
@@ -90,7 +93,7 @@ pub(crate) fn submit(s: &Session, f: &Form, button: usize) -> Answer {
         "chartType" | "chartData" | "chartOptions" => chart(f),
         "shape" | "size" | "align" | "changeShape" | "pictureFormat" => object(f, button),
         "tableFormat" => table(f),
-        "animation" => Ok(animation(s, f, button)),
+        "animation" => animation(s, f, button),
         "action" => action(s, f),
         _ => insert(s, f, button),
     }
@@ -427,20 +430,31 @@ fn table(f: &Form) -> Answer {
     Ok(steps)
 }
 
-fn animation(s: &Session, f: &Form, button: usize) -> Steps {
+fn animation(s: &Session, f: &Form, button: usize) -> Result<Steps, String> {
     let count = s.active().and_then(|d| d.current_slide()).map_or(0, |s| s.animations.len());
     if button > 0 {
         let from = f.at("order");
         let to = if button == 1 { from.checked_sub(1) } else { Some(from + 1).filter(|t| *t < count) };
-        return to.map(|to| ("animation.move", json!({"index": from, "to": to}))).into_iter().collect();
+        return Ok(to.map(|to| ("animation.move", json!({"index": from, "to": to}))).into_iter().collect());
     }
     let effect = value_of(&EFFECTS, &f.get("effect")).unwrap_or("none");
+    let old = f.get("index").parse::<usize>().ok();
+    let adding = old.is_some() && f.on("add");
     if effect == "none" {
-        return if f.changed("effect") { vec![("animation.remove", json!({}))] } else { Vec::new() };
+        let removed = old.filter(|_| !adding && f.changed("effect"));
+        return Ok(removed.map(|index| ("animation.remove", json!({"index": index}))).into_iter().collect());
     }
     let mut steps = Steps::new();
     // A new effect starts out plain, so what the dialog shows is set again.
-    let new = f.changed("effect");
+    let new = old.is_none() || adding || f.changed("effect");
+    // The line of the order that is edited. Without one, the commands take the marked objects.
+    let index = if adding { Some(count) } else { old };
+    let at = |mut p: Json| {
+        if let Some(index) = index {
+            p["index"] = json!(index);
+        }
+        p
+    };
     let (effect, way) = effect.split_once(':').unwrap_or((effect, ""));
     if new {
         let class = deckcraft_model::anim::ANIMATIONS.iter().find(|a| a.0 == effect).map_or("entrance", |a| a.2.xml());
@@ -448,28 +462,44 @@ fn animation(s: &Session, f: &Form, button: usize) -> Steps {
         if !way.is_empty() {
             p["option"] = json!(way);
         }
-        steps.push(("animation.set", p));
+        if old.is_some() {
+            p["ids"] = json!([f.get("shape").parse::<u32>().unwrap_or_default()]);
+        }
+        steps.push(("animation.add", p));
+        if let Some(old) = old.filter(|_| !adding) {
+            // The new effect takes the place of the one it replaces.
+            steps.push(("animation.remove", json!({"index": old})));
+            steps.push(("animation.move", json!({"index": count - 1, "to": old})));
+        }
     }
-    if f.changed("start") {
-        steps.push(("animation.timing", json!({"start": value_of(&STARTS, &f.get("start"))})));
+    if new || f.changed("start") {
+        steps.push(("animation.timing", at(json!({"start": value_of(&STARTS, &f.get("start"))}))));
     }
     if new || f.changed("speed") {
         // An effect that takes no time keeps taking none.
         let time = value_of(&PACES, &f.get("speed")).and_then(|v| v.parse::<u32>().ok());
         if let Some(time) = time.filter(|_| f.changed("speed") || !matches!(effect, "appear" | "disappear")) {
-            steps.push(("animation.timing", json!({"duration": time})));
+            steps.push(("animation.timing", at(json!({"duration": time}))));
         }
     }
+    if new || f.changed("delay") || f.changed("repeat") {
+        let delay = f.num("delay")?;
+        if !(0.0..=600.0).contains(&delay) {
+            return Err(fill(tr("Enter {0} to {1}"), &["0", "600"]));
+        }
+        let repeat = value_of(&REPEATS, &f.get("repeat")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+        steps.push(("animation.timing", at(json!({"delay": (delay * 1000.0).round() as u64, "repeat": repeat}))));
+    }
     if DIRECTED.contains(&effect) && (new || f.changed("direction")) {
-        steps.push(("animation.options", json!({"option": value_of(&DIRECTIONS, &f.get("direction"))})));
+        steps.push(("animation.options", at(json!({"option": value_of(&DIRECTIONS, &f.get("direction"))}))));
     }
     if new || f.changed("build") {
-        steps.push(("animation.options", json!({"textBuild": value_of(&BUILDS, &f.get("build"))})));
+        steps.push(("animation.options", at(json!({"textBuild": value_of(&BUILDS, &f.get("build"))}))));
     }
     if new || f.changed("letters") {
-        steps.push(("animation.options", json!({"textSteps": value_of(&LETTERS, &f.get("letters"))})));
+        steps.push(("animation.options", at(json!({"textSteps": value_of(&LETTERS, &f.get("letters"))}))));
     }
-    steps
+    Ok(steps)
 }
 
 fn action(s: &Session, f: &Form) -> Answer {
