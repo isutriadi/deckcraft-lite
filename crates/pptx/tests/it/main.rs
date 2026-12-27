@@ -31,6 +31,7 @@ mod smartart;
 mod sniff;
 mod table_styles;
 mod tags;
+mod text_steps;
 mod transition_xml;
 mod trigger_steps;
 

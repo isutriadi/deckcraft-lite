@@ -329,9 +329,8 @@ fn title_first(value: &str) -> String {
 pub(super) fn text_build_id(build: deckcraft_model::anim::TextBuild) -> &'static str {
     match build {
         deckcraft_model::anim::TextBuild::ByParagraph => "byParagraph",
-        deckcraft_model::anim::TextBuild::ByWord => "byWord",
-        deckcraft_model::anim::TextBuild::ByLetter => "byLetter",
-        deckcraft_model::anim::TextBuild::AsOne => "asOne",
+        // Words and letters are steps within the text, whatever its build.
+        _ => "asOne",
     }
 }
 

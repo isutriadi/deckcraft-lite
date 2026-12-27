@@ -10,6 +10,7 @@
 mod audio;
 mod cfb;
 mod convert;
+mod text_steps;
 mod xml;
 
 pub use craft_pptx::MAX_TAG_BYTES;
@@ -529,7 +530,8 @@ fn post_import_timing(bytes: &[u8], pres: &mut Presentation) {
     let need_builds = has_unfolded_paragraph_builds(pres);
     let need_media = pres.slides.iter().any(|s| has_media_shapes(&s.shapes));
     let need_ole = pres.slides.iter().any(|s| has_unpreviewed_ole_shapes(&s.shapes));
-    if !need_builds && !need_media && !need_ole {
+    let need_steps = pres.slides.iter().any(|s| !s.animations.is_empty());
+    if !need_builds && !need_media && !need_ole && !need_steps {
         return;
     }
     let Ok(mut pkg) = craft_opc::LazyPackage::open(bytes, &craft_pptx::LIMITS) else {
@@ -580,6 +582,9 @@ fn post_import_timing(bytes: &[u8], pres: &mut Presentation) {
                 }
             }
             fold_slide_paragraph_builds(std::sync::Arc::make_mut(slide_arc), &info);
+        }
+        if !slide_arc.animations.is_empty() {
+            text_steps::read(timing, std::sync::Arc::make_mut(slide_arc));
         }
     }
 }
@@ -1003,7 +1008,11 @@ fn patch_exported_slides(p: &Presentation, bytes: Vec<u8>) -> Result<Vec<u8>, Pp
     let slide_media: Vec<Vec<(u32, &deckcraft_model::MediaClip)>> = p.slides.iter().map(|s| collect_export_media(&s.shapes)).collect();
     let slide_grp_pics: Vec<std::collections::HashSet<u32>> = p.slides.iter().map(|s| collect_grp_fill_pic_spids(&s.shapes)).collect();
     let slide_adjs: Vec<Vec<(u32, &[f64])>> = p.slides.iter().map(|s| collect_large_geom_adjs(&s.shapes)).collect();
-    if slide_media.iter().all(Vec::is_empty) && slide_grp_pics.iter().all(std::collections::HashSet::is_empty) && slide_adjs.iter().all(Vec::is_empty)
+    let slide_steps: Vec<text_steps::Kept> = p.slides.iter().map(|s| text_steps::kept(s)).collect();
+    if slide_media.iter().all(Vec::is_empty)
+        && slide_grp_pics.iter().all(std::collections::HashSet::is_empty)
+        && slide_adjs.iter().all(Vec::is_empty)
+        && slide_steps.iter().all(Vec::is_empty)
     {
         return Ok(bytes);
     }
@@ -1021,7 +1030,8 @@ fn patch_exported_slides(p: &Presentation, bytes: Vec<u8>) -> Result<Vec<u8>, Pp
             let grp_pics = slide_grp_pics.get(i);
             let adjs = slide_adjs.get(i).map(Vec::as_slice).unwrap_or(&[]);
             let need_grp = grp_pics.is_some_and(|g| !g.is_empty());
-            if media.is_empty() && !need_grp && adjs.is_empty() {
+            let steps = slide_steps.get(i).filter(|s| !s.is_empty());
+            if media.is_empty() && !need_grp && adjs.is_empty() && steps.is_none() {
                 continue;
             }
             if let Some(target) = s.attr_local("r:id").and_then(|rid| pres_rels.target(rid))
@@ -1035,6 +1045,9 @@ fn patch_exported_slides(p: &Presentation, bytes: Vec<u8>) -> Result<Vec<u8>, Pp
                 }
                 if !adjs.is_empty() {
                     patched = patch_large_geom_adjs(&patched, adjs);
+                }
+                if let Some(steps) = steps {
+                    patched = text_steps::write(&patched, steps);
                 }
                 patches.insert(target.to_string(), patched);
             }

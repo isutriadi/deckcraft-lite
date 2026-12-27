@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use deckcraft_model::anim::{ANIMATIONS, AnimClass, AnimStart, Animation, TextBuild, animation_info};
+use deckcraft_model::anim::{ANIMATIONS, AnimClass, AnimStart, Animation, TextBuild, TextPiece, TextSteps, animation_info};
 use serde_json::{Value, json};
 
 use super::{
@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Effect Options",
             ["Animations", "Animation"],
             None,
-            "{option?, textBuild?: asOne|byParagraph|byWord|byLetter, path?: [[x,y],…] or OOXML string, closed?: bool, index?}",
+            "{option?, textBuild?: asOne|byParagraph|byWord|byLetter, textSteps?: none|word|letter (each paragraph's words or letters one after another), gap?: share of the duration between two of them (0.1), path?: [[x,y],…] or OOXML string, closed?: bool, index?}",
             has_slide,
             options
         ),
@@ -442,10 +442,21 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
     let option = str_param(p, "option").map(String::from);
     let build_mode = str_param(p, "textBuild").map(|b| match b {
         "byParagraph" => TextBuild::ByParagraph,
-        "byWord" => TextBuild::ByWord,
-        "byLetter" => TextBuild::ByLetter,
         _ => TextBuild::AsOne,
     });
+    let words = match str_param(p, "textSteps").or(str_param(p, "textBuild").filter(|b| matches!(*b, "byWord" | "byLetter"))) {
+        Some("word" | "byWord") => Some(Some(TextPiece::Word)),
+        Some("letter" | "byLetter") => Some(Some(TextPiece::Letter)),
+        Some("none") => Some(None),
+        Some(other) => return Err(bad("animation.options", format!("`textSteps` is none, word or letter, not `{other}`"))),
+        None => None,
+    };
+    let gap = match p.get("gap") {
+        Some(v) => {
+            Some(v.as_f64().filter(|v| (0.0..=10.0).contains(v)).ok_or_else(|| bad("animation.options", "`gap` must be a number between 0 and 10"))?)
+        }
+        None => None,
+    };
     let path = path_param(p, slide_extent(s)?)?;
     each_target(s, p, |a| {
         if let (Some(path), AnimClass::Path) = (&path, a.class) {
@@ -464,6 +475,12 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(b) = build_mode {
             a.text_build = b;
+        }
+        if let Some(by) = words {
+            a.text_steps = by.map(|by| TextSteps { by, gap: a.text_steps.map_or(0.1, |s| s.gap) });
+        }
+        if let (Some(gap), Some(steps)) = (gap, &mut a.text_steps) {
+            steps.gap = gap;
         }
     })
 }

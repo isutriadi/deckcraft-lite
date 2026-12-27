@@ -1,8 +1,9 @@
 //! What each dialog asks. What its answers do is in `answers`.
 use deckcraft_engine::{Session, page_size};
+use deckcraft_model::anim::TextPiece;
 use deckcraft_model::resolve::{self, Ctx};
 use deckcraft_model::text::{Anchor, AutoFit};
-use deckcraft_model::{AnimClass, Fill, Presentation, Shape, ShapeKind};
+use deckcraft_model::{Fill, Presentation, Shape, ShapeKind};
 use serde_json::{Value as Json, json};
 
 use crate::form::{Field, Form, number};
@@ -118,7 +119,67 @@ pub(crate) const TRANSITIONS: [(&str, &str); 25] = [
     ("Random Transition", "random "),
 ];
 pub(crate) const SPEEDS: [(&str, &str); 3] = [("Slow", "500"), ("Medium", "400"), ("Fast", "250")];
-pub(crate) const EFFECTS: [(&str, &str); 3] = [("No Effect", "none"), ("Appear", "appear"), ("Disappear", "disappear")];
+/// Effects that really play, by the engine's id, with a motion path's direction after a colon.
+pub(crate) const EFFECTS: [(&str, &str); 51] = [
+    ("No Effect", "none"),
+    ("Appear", "appear"),
+    ("Fade In", "fade"),
+    ("Fly In", "fly"),
+    ("Float In", "float"),
+    ("Wipe In", "wipe"),
+    ("Split In", "split"),
+    ("Blinds In", "blinds"),
+    ("Box In", "box"),
+    ("Checkerboard In", "checkerboard"),
+    ("Circle In", "circle"),
+    ("Diamond In", "diamond"),
+    ("Dissolve In", "dissolve"),
+    ("Peek In", "peek"),
+    ("Random Bars In", "randomBars"),
+    ("Strips In", "strips"),
+    ("Wheel In", "wheel"),
+    ("Zoom In", "zoom"),
+    ("Grow and Turn", "grow"),
+    ("Swivel In", "swivel"),
+    ("Bounce In", "bounce"),
+    ("Pulse", "pulse"),
+    ("Spin", "spin"),
+    ("Grow or Shrink", "growShrink"),
+    ("Teeter", "teeter"),
+    ("Transparency", "transparency"),
+    ("Disappear", "disappear"),
+    ("Fade Out", "fadeOut"),
+    ("Fly Out", "flyOut"),
+    ("Float Out", "floatOut"),
+    ("Wipe Out", "wipeOut"),
+    ("Split Out", "splitOut"),
+    ("Blinds Out", "blindsOut"),
+    ("Box Out", "boxOut"),
+    ("Checkerboard Out", "checkerboardOut"),
+    ("Diamond Out", "diamondOut"),
+    ("Dissolve Out", "dissolveOut"),
+    ("Peek Out", "peekOut"),
+    ("Random Bars Out", "randomBarsOut"),
+    ("Strips Out", "stripsOut"),
+    ("Wheel Out", "wheelOut"),
+    ("Zoom Out", "zoomOut"),
+    ("Shrink and Turn", "shrinkTurn"),
+    ("Swivel Out", "swivelOut"),
+    ("Bounce Out", "bounceOut"),
+    ("Move Down", "lines:down"),
+    ("Move Up", "lines:up"),
+    ("Move Right", "lines:right"),
+    ("Move Left", "lines:left"),
+    ("Move in a Circle", "shapes:circle"),
+    ("Loops", "loops"),
+];
+/// Seconds an effect takes, in milliseconds.
+pub(crate) const PACES: [(&str, &str); 5] = [("Very Slow", "5000"), ("Slow", "3000"), ("Medium", "2000"), ("Fast", "1000"), ("Very Fast", "500")];
+/// Where an effect comes from or goes to, for the effects in [`DIRECTED`].
+pub(crate) const DIRECTIONS: [(&str, &str); 4] = [("From Bottom", "b"), ("From Left", "l"), ("From Top", "t"), ("From Right", "r")];
+pub(crate) const DIRECTED: [&str; 6] = ["fly", "flyOut", "wipe", "wipeOut", "peek", "peekOut"];
+/// What of a text takes the effect one after another.
+pub(crate) const LETTERS: [(&str, &str); 3] = [("All at Once", "none"), ("Word by Word", "word"), ("Letter by Letter", "letter")];
 pub(crate) const STARTS: [(&str, &str); 3] = [("On Click", "onClick"), ("With Previous", "withPrevious"), ("After Previous", "afterPrevious")];
 pub(crate) const BUILDS: [(&str, &str); 2] = [("All at Once", "asOne"), ("By Paragraph", "byParagraph")];
 pub(crate) const ACTIONS: [(&str, &str); 9] = [
@@ -772,22 +833,39 @@ fn animation_form(d: &deckcraft_engine::DocState, shape: &Shape) -> Form {
     let all = slide.map(|s| s.animations.as_slice()).unwrap_or_default();
     let mine = all.iter().find(|a| a.shape == shape.id);
     let name_of_shape = |id| d.shape(id).map(|s| s.name.clone()).unwrap_or_default();
-    let kind = |a: &deckcraft_model::Animation| match a.class {
-        AnimClass::Entrance => "Appear",
-        AnimClass::Exit => "Disappear",
-        _ => "Effect",
+    let named = |a: &deckcraft_model::Animation| {
+        let with_way = format!("{}:{}", a.effect, a.option);
+        match name_of(&EFFECTS, &with_way) {
+            "" => name_of(&EFFECTS, &a.effect),
+            name => name,
+        }
+    };
+    let kind = |a: &deckcraft_model::Animation| match named(a) {
+        "" => "Effect",
+        name => name,
     };
     let items = all.iter().enumerate().map(|(i, a)| format!("{}. {} ({})", i + 1, name_of_shape(a.shape), tr(kind(a))));
     let at = all.iter().position(|a| a.shape == shape.id);
-    let effect = mine.map_or("none", |a| if a.class == AnimClass::Exit { "disappear" } else { "appear" });
+    let effect = mine.map_or("No Effect", named);
     let start = mine.and_then(|a| serde_json::to_value(a.start).ok()).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "onClick".into());
     let build = mine.is_some_and(|a| a.text_build == deckcraft_model::anim::TextBuild::ByParagraph || a.paragraph.is_some());
+    let way = mine.filter(|a| DIRECTED.contains(&a.effect.as_str())).map_or("", |a| a.option.as_str());
+    let way = if way.is_empty() { "b" } else { way };
+    let pace = mine.map_or_else(String::new, |a| a.duration_ms.to_string());
+    let letters = match mine.and_then(deckcraft_model::Animation::steps).map(|s| s.by) {
+        Some(TextPiece::Word) => "word",
+        Some(TextPiece::Letter) => "letter",
+        None => "none",
+    };
     let fields = vec![
-        pick("effect", "Effect", &EFFECTS, effect),
+        Field::choice("effect", "Effect", names(&EFFECTS), effect),
+        pick("direction", "Direction", &DIRECTIONS, way),
+        pick("speed", "Speed", &PACES, &pace),
         pick("start", "Start", &STARTS, &start),
         pick("build", "Text", &BUILDS, if build { "byParagraph" } else { "asOne" }),
+        pick("letters", "Letters", &LETTERS, letters),
         Field::note(tr("Order on this slide:")),
-        Field::list("order", items.collect(), at, 7),
+        Field::list("order", items.collect(), at, 5),
     ];
     Form::new("animation", "Custom Animation", fields, &["OK", "Earlier", "Later", "Cancel"])
 }

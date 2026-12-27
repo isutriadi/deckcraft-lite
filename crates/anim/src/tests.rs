@@ -1658,3 +1658,30 @@ fn paragraph_states_of_a_large_build_stay_linear() {
     }
     assert_eq!(tl.animated_shapes(), [ShapeId(1)]);
 }
+
+#[test]
+fn letters_come_one_after_another_and_all_are_there_at_the_end() {
+    use crate::Playhead;
+    use deckcraft_model::anim::{TextPiece, TextSteps};
+    let shape = ShapeId(1);
+    let text = deckcraft_model::text::TextBody::from_text("Ab cd");
+    let slide = Slide {
+        shapes: vec![Shape { id: shape, text: Some(text), ..Default::default() }],
+        animations: vec![Animation {
+            shape,
+            effect: "fade".into(),
+            duration_ms: 500,
+            text_steps: Some(TextSteps { by: TextPiece::Letter, gap: 0.5 }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let tl = Timeline::new(&slide, 960.0, 540.0);
+    let [e] = &tl.effects()[..] else { panic!() };
+    assert_eq!(e.pieces, 4, "the space goes with the letter before it");
+    let at = |piece, t| tl.state_of_piece(shape, None, piece, &Playhead { t, ..Default::default() });
+    assert!(at(0, 0.2).visible && !at(1, 0.2).visible);
+    assert!(at(0, 0.4).opacity > at(1, 0.4).opacity);
+    let end = tl.step_duration(0);
+    assert!(end > 1.0 && (0..4).all(|i| at(i, end).is_identity()) && at(3, end * 0.99).opacity < 1.0);
+}

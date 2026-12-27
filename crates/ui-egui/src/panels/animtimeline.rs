@@ -98,6 +98,8 @@ mod tests {
             auto_reverse: false,
             rewind: false,
             span,
+            pieces: 1,
+            gap: 0.0,
             class: AnimClass::Entrance,
         }
     }

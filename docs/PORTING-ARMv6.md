@@ -39,7 +39,7 @@ Periksa `/proc/meminfo`, `/proc/<pid>/status` dan `vmstat 1`. Catat proses yang 
 
 ## Hasil: Ruztpi DeckCraft, jendela klasik tanpa OpenGL
 
-25 Desember 2026, versi 0.2.0 (ODP sejak 0.3.0). `apps/deckcraft-lite` memakai mesin DeckCraft desktop (PPTX dan ODP, PPT hanya dibuka, tabel, bagan, master, desain)
+25 Desember 2026, versi 0.2.0 (ODP sejak 0.3.0, animasi bergerak sejak 0.4.0). `apps/deckcraft-lite` memakai mesin DeckCraft desktop (PPTX dan ODP, PPT hanya dibuka, tabel, bagan, master, desain)
 dengan jendela sendiri bergaya paket kantor sekitar tahun 2000. Program menggambar dengan CPU langsung ke X11,
 hanya menggambar ulang dan mengirim bagian layar yang berubah, dan tidak bekerja saat tidak ada kejadian.
 
@@ -60,7 +60,12 @@ dibuat untuk ARMv7, jadi tidak boleh ikut tertaut.
 
 Yang dipangkas supaya ringan:
 
-- Animasi hanya muncul atau hilang seketika. Transisi memindahkan potongan gambar yang sudah jadi, paling lama
+- Animasi bergerak digambar dari potongan yang sudah jadi: objek digambar sekali sebelum langkahnya, lalu tiap
+  bingkai hanya memindahkan, memperbesar, memutar, memudarkan atau membuka potongan itu dan mengirim kotak yang
+  berubah. Teks bisa masuk sekaligus, per paragraf, per kata atau per huruf. Perubahan warna terjadi seketika.
+  Langkah yang perlu lebih dari tiga layar potongan, atau yang menganimasikan objek di dalam grup, juga seketika.
+  Objek yang diperbesar tampak agak kasar sampai langkahnya selesai.
+- Transisi memindahkan potongan gambar yang sudah jadi, paling lama
   setengah detik. Transisi lain di berkas diganti dengan yang terdekat saat diputar.
 - Selama objek diseret hanya garis tepinya yang bergerak. Gambar kecil slide dibuat saat pengguna diam.
 - PDF memakai 120 titik per inci, bukan 200, karena slide disimpan sebagai gambar dan memorinya ikut naik.

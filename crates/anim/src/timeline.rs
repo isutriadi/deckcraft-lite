@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use deckcraft_model::anim::{BuildRole, TextBuild, paragraph_build_roles};
+use deckcraft_model::anim::{BuildRole, TextBuild, TextPiece, paragraph_build_roles, text_pieces};
 use deckcraft_model::style::Fill;
 use deckcraft_model::{AnimClass, AnimStart, Animation, ColorScheme, Rgba, SchemeSlot, Shape, ShapeId, Slide, Xfrm};
 
@@ -14,6 +14,8 @@ use crate::effects::{EffectSpec, exit_base, motion_path};
 /// Delay between paragraphs of a by-paragraph build that isn't on click (seconds).
 pub const PARAGRAPH_STAGGER: f64 = 0.5;
 const MAX_EFFECTS: usize = 100_000;
+/// Most words or letters of a text that start one after another; the rest come with the last.
+const MAX_PIECES: usize = 2_000;
 const MAX_ITERATIONS: f64 = 1.0e6;
 
 /// Which sequence an effect belongs to.
@@ -46,9 +48,25 @@ pub struct EffectTiming {
     pub until_next_click: bool,
     pub auto_reverse: bool,
     pub rewind: bool,
-    /// Time from start to end (all iterations, reverse included; one iteration if until-click).
+    /// Time from start to end (all iterations and pieces, reverse included; one iteration if
+    /// until-click).
     pub span: f64,
+    /// Words or letters that play the effect one after another: how many (1 = the text at once),
+    /// and the seconds between the starts of two.
+    pub pieces: usize,
+    pub gap: f64,
     pub class: AnimClass,
+}
+
+impl EffectTiming {
+    /// Progress (0..1) of the effect on one of its words or letters while it plays, `t` seconds into
+    /// its step; `None` before and after.
+    pub fn progress(&self, piece: usize, t: f64) -> Option<f64> {
+        match status(self, piece, self.step, t) {
+            Status::Active(p) => Some(p),
+            _ => None,
+        }
+    }
 }
 
 /// Playhead of a triggered sequence: `step` clicks on the trigger fully played, the current one
@@ -68,6 +86,16 @@ pub struct StepStamp {
     pub trigger: ShapeId,
     pub step: usize,
     pub at: u64,
+}
+
+/// Where a show is on its slide, as [`Timeline::state_ordered`] takes it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Playhead<'a> {
+    pub step: usize,
+    /// Seconds that main step `step` has played.
+    pub t: f64,
+    pub triggers: &'a [TriggerPlay],
+    pub stamps: &'a [StepStamp],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -285,7 +313,9 @@ impl Timeline {
                 let delay = secs(a.delay_ms);
                 let until_next_click = a.repeat == u32::MAX;
                 let iterations = if until_next_click || a.repeat <= 1 { 1.0 } else { (a.repeat as f64).min(MAX_ITERATIONS) };
-                let span = dur * if a.auto_reverse { 2.0 } else { 1.0 } * iterations;
+                let own_span = dur * if a.auto_reverse { 2.0 } else { 1.0 } * iterations;
+                let steps_of_text = a.steps().filter(|_| a.class != AnimClass::Media);
+                let gap = steps_of_text.map_or(0.0, |s| s.gap_ms(a.duration_ms) / 1000.0);
                 let after = match a.after.as_deref() {
                     Some("hide") => After::Hide,
                     Some("hideOnNextClick") => After::HideOnNextClick,
@@ -293,7 +323,10 @@ impl Timeline {
                     None => After::None,
                 };
                 let mut first_start = 0.0;
+                let mut before = 0.0;
                 for (k, para) in paras.iter().enumerate() {
+                    let pieces = steps_of_text.map_or(1, |s| count_pieces(shape, *para, s.by, &tl.groups));
+                    let span = own_span + gap * (pieces - 1) as f64;
                     let mode = if k == 0 {
                         a.start
                     } else if a.start == AnimStart::OnClick {
@@ -321,10 +354,12 @@ impl Timeline {
                             group_begin = max_end;
                         }
                     }
-                    let start = if k > 0 && a.start != AnimStart::OnClick { first_start + k as f64 * PARAGRAPH_STAGGER } else { group_begin + delay };
+                    let start = if k > 0 && a.start != AnimStart::OnClick { first_start + before } else { group_begin + delay };
                     if k == 0 {
                         first_start = start;
                     }
+                    // Paragraphs that are written out letter by letter wait for each other.
+                    before += if steps_of_text.is_some() { span.max(PARAGRAPH_STAGGER) } else { PARAGRAPH_STAGGER };
                     let end = start + span;
                     max_end = max_end.max(end);
                     let step = steps.len().saturating_sub(1);
@@ -347,6 +382,8 @@ impl Timeline {
                             auto_reverse: a.auto_reverse,
                             rewind: a.rewind,
                             span,
+                            pieces,
+                            gap,
                             class: a.class,
                         },
                         spec: Arc::clone(&spec),
@@ -502,6 +539,13 @@ impl Timeline {
         triggers: &[TriggerPlay],
         stamps: &[StepStamp],
     ) -> AnimState {
+        self.state_of_piece(shape, para, 0, &Playhead { step, t, triggers, stamps })
+    }
+
+    /// [`Timeline::state_ordered`] of one word or letter of the text, counted from 0 in the target,
+    /// when effects take them one after another ([`EffectTiming::pieces`]).
+    pub fn state_of_piece(&self, shape: ShapeId, para: Option<usize>, piece: usize, at: &Playhead) -> AnimState {
+        let Playhead { step, t, triggers, stamps } = *at;
         let para = para.map(|p| self.index.owner.get(&(shape, p)).copied().unwrap_or(p));
         let mine = self.index.by_target.get(&(shape, para)).map_or(&[][..], Vec::as_slice);
         let base_color = self.index.color.get(&shape).copied().unwrap_or(Rgba::rgb(0x15, 0x60, 0x82));
@@ -530,7 +574,7 @@ impl Timeline {
             };
             let cur = st.tint.unwrap_or(base_color);
             let revert = e.timing.rewind || e.timing.auto_reverse;
-            match status(&e.timing, pstep, pt) {
+            match status(&e.timing, piece, pstep, pt) {
                 Status::NotStarted => {}
                 Status::Active(p) => {
                     if e.timing.class == AnimClass::Entrance || e.timing.class == AnimClass::Exit {
@@ -567,7 +611,7 @@ impl Timeline {
     }
 }
 
-fn status(e: &EffectTiming, step: usize, t: f64) -> Status {
+fn status(e: &EffectTiming, piece: usize, step: usize, t: f64) -> Status {
     if e.step < step {
         return Status::Done;
     }
@@ -578,7 +622,8 @@ fn status(e: &EffectTiming, step: usize, t: f64) -> Status {
     if t <= 0.0 {
         return Status::NotStarted;
     }
-    let local = t - e.start;
+    let last = e.pieces.saturating_sub(1);
+    let local = t - e.start - e.gap * piece.min(last) as f64;
     if local < 0.0 {
         return Status::NotStarted;
     }
@@ -586,7 +631,7 @@ fn status(e: &EffectTiming, step: usize, t: f64) -> Status {
     if dur.is_nan() || dur <= 0.0 || !dur.is_finite() {
         return Status::Done;
     }
-    if !e.until_next_click && local >= e.span {
+    if !e.until_next_click && local >= e.span - e.gap * last as f64 {
         return Status::Done;
     }
     let period = if e.auto_reverse { 2.0 * dur } else { dur };
@@ -594,6 +639,18 @@ fn status(e: &EffectTiming, step: usize, t: f64) -> Status {
     let c = if c.is_finite() { c } else { 0.0 };
     let p = if c > dur { 2.0 - c / dur } else { c / dur };
     Status::Active(p.clamp(0.0, 1.0))
+}
+
+/// The words or letters of an effect's target: a paragraph with the ones that follow it, which
+/// start together, or the whole text.
+fn count_pieces(shape: Option<&Shape>, para: Option<usize>, by: TextPiece, groups: &[(ShapeId, usize, usize)]) -> usize {
+    let Some((shape, text)) = shape.and_then(|s| Some((s, s.text.as_ref()?))) else { return 1 };
+    let of = |i: usize| text.paragraphs.get(i).and_then(|p| text_pieces(&p.text(), by).last().map(|n| n + 1)).unwrap_or(0);
+    let n = match para {
+        Some(p) => groups.iter().filter(|g| g.0 == shape.id && g.2 == p).map(|g| of(g.1)).fold(of(p), usize::max),
+        None => (0..text.paragraphs.len()).map(of).sum(),
+    };
+    n.clamp(1, MAX_PIECES)
 }
 
 /// Shapes by id in the order `Slide::shape` searches (a shape before its children, groups at most
